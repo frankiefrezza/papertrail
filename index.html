@@ -1667,11 +1667,24 @@
             object-fit: cover;
         }
 
+                .avatar-picker-drawer {
+            display: none;
+            margin-top: 10px;
+            background: var(--bg-input);
+            border: 1px solid var(--border-strong);
+            border-radius: var(--radius-md);
+            padding: 12px;
+            animation: fadeSlideIn 0.18s ease;
+        }
+
+        .avatar-picker-drawer.open {
+            display: block;
+        }
+
         .avatar-picker-grid {
             display: grid;
             grid-template-columns: repeat(4, 1fr);
             gap: 8px;
-            margin-top: 8px;
         }
 
         @media (min-width: 460px) {
@@ -1683,7 +1696,7 @@
         .avatar-preset-btn {
             aspect-ratio: 1 / 1;
             border-radius: 50%;
-            background: var(--bg-input);
+            background: var(--bg-card);
             border: 2px solid var(--border);
             color: var(--cyan);
             display: flex;
@@ -3351,16 +3364,19 @@
                             </div>
                         </div>
 
-                        <div class="field-group">
-                            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                                                <div class="field-group">
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
                                 <label class="field-label" style="margin-bottom:0;">Profile Picture</label>
                                 <div style="display:inline-flex; align-items:center; gap:10px;">
+                                    <button type="button" class="text-action" id="toggleAvatarPickerBtn" onclick="toggleAvatarPicker()">Choose Icon ▾</button>
                                     <button type="button" class="text-action" onclick="document.getElementById('avatarFileInput').click()">Upload Photo</button>
                                     <button type="button" class="text-action" style="color:var(--text-muted);" onclick="resetProfileAvatar()">Use Initials</button>
                                 </div>
                             </div>
                             <input type="file" id="avatarFileInput" accept="image/*" style="display:none;" onchange="handleAvatarUpload(this)">
-                            <div class="avatar-picker-grid" id="avatarPresetGrid"></div>
+                            <div class="avatar-picker-drawer" id="avatarPickerDrawer">
+                                <div class="avatar-picker-grid" id="avatarPresetGrid"></div>
+                            </div>
                         </div>
 
                         <div class="hero-stats" style="margin-top:16px;">
@@ -3930,9 +3946,17 @@
         let userDisplayName = '';
         let userAvatarData = '';
 
-        const AVATAR_PRESETS = [
+                const AVATAR_PRESETS = [
             { id: 'compass', svg: '<circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>' },
             { id: 'wallet', svg: '<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>' },
+            { id: 'dollar', svg: '<circle cx="12" cy="12" r="10"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 18V6"/>' },
+            { id: 'piggy-bank', svg: '<path d="M19 5c-1.5 0-2.8 1.4-3 2-3.5-1.5-11-.3-11 5 0 1.8 0 3 2 4.5V20h4v-2h3v2h4v-4c1-.5 1.7-1 2-2h2v-4h-2c0-1-.5-1.5-1-2V5z"/><path d="M2 9v1c0 1.1.9 2 2 2h1"/><path d="M16 11h.01"/>' },
+            { id: 'credit-card', svg: '<rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/>' },
+            { id: 'banknote', svg: '<rect width="20" height="12" x="2" y="6" rx="2"/><circle cx="12" cy="12" r="2"/><path d="M6 12h.01M18 12h.01"/>' },
+            { id: 'chart-up', svg: '<polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/>' },
+            { id: 'vault', svg: '<rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="12" cy="12" r="3"/><path d="M12 7v2"/><path d="M12 15v2"/><path d="M7 12h2"/><path d="M15 12h2"/>' },
+            { id: 'bank', svg: '<line x1="3" y1="22" x2="21" y2="22"/><line x1="6" y1="18" x2="6" y2="11"/><line x1="10" y1="18" x2="10" y2="11"/><line x1="14" y1="18" x2="14" y2="11"/><line x1="18" y1="18" x2="18" y2="11"/><polygon points="12 2 20 7 4 7"/>' },
+            { id: 'receipt', svg: '<path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/>' },
             { id: 'mountain', svg: '<path d="m8 3 4 8 5-5 5 15H2L8 3z"/>' },
             { id: 'bolt', svg: '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>' },
             { id: 'shield', svg: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>' },
@@ -5728,12 +5752,27 @@
             }
         }
 
+            function toggleAvatarPicker(forceOpen) {
+            const drawer = document.getElementById('avatarPickerDrawer');
+            const btn = document.getElementById('toggleAvatarPickerBtn');
+            if (!drawer || !btn) return;
+
+            const isOpen = typeof forceOpen === 'boolean'
+                ? forceOpen
+                : !drawer.classList.contains('open');
+
+            drawer.classList.toggle('open', isOpen);
+            btn.innerText = isOpen ? 'Hide Icons ▴' : 'Choose Icon ▾';
+        }
+
         function selectAvatarPreset(presetId) {
             persistProfileAvatar(`preset:${presetId}`);
+            toggleAvatarPicker(false);
         }
 
         function resetProfileAvatar() {
             persistProfileAvatar('');
+            toggleAvatarPicker(false);
         }
 
         function handleAvatarUpload(input) {
@@ -7057,6 +7096,7 @@
             updateTheme,
             toggleThemeQuick,
             saveDisplayName,
+            toggleAvatarPicker,
             selectAvatarPreset,
             resetProfileAvatar,
             handleAvatarUpload,
