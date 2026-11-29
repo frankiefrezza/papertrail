@@ -2741,8 +2741,8 @@
                 <button type="submit" class="btn-submit" id="emailAuthSubmitBtn" style="margin-top:10px;">Sign In to Vault</button>
             </form>
 
-            <div class="auth-footer-link" id="forgotPassRow">
-                <button type="button" onclick="handlePasswordReset()">Forgot Password?</button>
+                        <div class="auth-footer-link" id="forgotPassRow">
+                <button type="button" id="forgotPassBtn" onclick="handlePasswordReset()">Forgot Password?</button>
             </div>
         </div>
     </div>
@@ -3400,7 +3400,7 @@
     </div>
 
     <!-- ==================== MODAL: UNIFIED COHESIVE DIALOG (ALERTS & CONFIRMS) ==================== -->
-    <div class="confirm-backdrop" id="appDialogModal" style="z-index: 95;" onclick="if (event.target === this) resolveAppDialog(false)">
+<div class="confirm-backdrop" id="appDialogModal" style="z-index: 120;" onclick="if (event.target === this) resolveAppDialog(false)">
         <div class="confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="appDialogTitle">
             <div class="confirm-header">
                 <div class="confirm-icon-badge info" id="appDialogIconBadge"></div>
@@ -3989,21 +3989,68 @@
             }
         }
 
-        async function handlePasswordReset() {
-            const email = document.getElementById('authEmailInput').value.trim();
+                async function handlePasswordReset() {
+            const emailInput = document.getElementById('authEmailInput');
+            const email = emailInput.value.trim();
             const status = document.getElementById('accountStatus');
+            const forgotBtn = document.getElementById('forgotPassBtn');
+
+            status.classList.remove('ok');
+            status.innerText = '';
+
             if (!email) {
-                status.classList.remove('ok');
-                status.innerText = 'Enter your email address above first, then tap Forgot Password.';
+                await showAppDialog({
+                    variant: 'warn',
+                    title: 'Email Required',
+                    subtitle: 'Password Recovery',
+                    message: 'Please type your email address into the Email Address box first, then tap Forgot Password.',
+                    confirmText: 'Got It'
+                });
+                emailInput.focus();
                 return;
             }
+
+            if (forgotBtn) {
+                forgotBtn.disabled = true;
+                forgotBtn.innerText = 'Sending reset link...';
+            }
+
             try {
                 await sendPasswordResetEmail(auth, email);
                 status.classList.add('ok');
-                status.innerText = 'Password reset link sent to your email.';
+                status.innerText = `Reset link sent to ${email}`;
+
+                await showAppDialog({
+                    variant: 'success',
+                    title: 'Check Your Email',
+                    subtitle: 'Password Reset Sent',
+                    message: 'We sent a password reset link to your inbox. Check your spam or junk folder if you do not see it within a minute.',
+                    summary: {
+                        leftTop: 'Reset Link Sent To',
+                        rightTop: 'Sent',
+                        rightTone: 'mint',
+                        leftBottom: email,
+                        rightBottom: 'Inbox'
+                    },
+                    confirmText: 'Done'
+                });
             } catch (err) {
-                status.classList.remove('ok');
-                status.innerText = formatFirebaseAuthError(err);
+                const friendlyErr = formatFirebaseAuthError(err);
+                status.innerText = friendlyErr;
+
+                await showAppDialog({
+                    variant: 'danger',
+                    icon: 'warn',
+                    title: 'Reset Failed',
+                    subtitle: 'Could not send email',
+                    message: friendlyErr,
+                    confirmText: 'Try Again'
+                });
+            } finally {
+                if (forgotBtn) {
+                    forgotBtn.disabled = false;
+                    forgotBtn.innerText = 'Forgot Password?';
+                }
             }
         }
 
