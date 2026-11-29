@@ -1441,9 +1441,46 @@
 
                 .history-toolbar {
             display: flex;
+            flex-wrap: wrap;
             justify-content: space-between;
             align-items: center;
+            gap: 8px;
             padding: 12px 0 10px;
+        }
+
+        .history-toolbar-actions {
+            display: inline-flex;
+            align-items: center;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+
+        .text-action.mint {
+            color: var(--mint);
+        }
+
+        .text-action.danger {
+            color: var(--danger-text);
+        }
+
+        .mini-del-btn {
+            width: 26px;
+            height: 26px;
+            border-radius: 7px;
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            color: var(--text-muted);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            flex-shrink: 0;
+            transition: all 0.15s ease;
+        }
+
+        .mini-del-btn:hover {
+            color: var(--danger);
+            border-color: rgba(224, 82, 104, 0.4);
         }
 
         .history-cat-summary {
@@ -1560,10 +1597,48 @@
             overflow: hidden;
         }
 
-        .profile-avatar img {
+                .profile-avatar img {
             width: 100%;
             height: 100%;
             object-fit: cover;
+        }
+
+        .avatar-picker-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 8px;
+            margin-top: 8px;
+        }
+
+        @media (min-width: 460px) {
+            .avatar-picker-grid {
+                grid-template-columns: repeat(8, 1fr);
+            }
+        }
+
+        .avatar-preset-btn {
+            aspect-ratio: 1 / 1;
+            border-radius: 50%;
+            background: var(--bg-input);
+            border: 2px solid var(--border);
+            color: var(--cyan);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            transition: all 0.16s ease;
+        }
+
+        .avatar-preset-btn:hover {
+            border-color: var(--border-strong);
+            background: var(--bg-card-hover);
+        }
+
+        .avatar-preset-btn.selected {
+            border-color: var(--mint);
+            background: var(--accent-soft);
+            color: var(--mint);
+            box-shadow: 0 0 0 2px var(--accent-soft);
         }
 
         .profile-name-display {
@@ -3202,12 +3277,24 @@
                             </div>
                         </div>
 
-                        <div class="field-group" style="margin-top:0;">
+                                                <div class="field-group" style="margin-top:0;">
                             <label class="field-label" for="profileNameInput">Display Name</label>
                             <div class="inline-input-row">
                                 <input type="text" id="profileNameInput" class="text-input" placeholder="Your name" maxlength="32">
                                 <button type="button" class="btn-secondary" style="flex:none; min-width:auto; padding:0 16px;" onclick="saveDisplayName()">Save</button>
                             </div>
+                        </div>
+
+                        <div class="field-group">
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                                <label class="field-label" style="margin-bottom:0;">Profile Picture</label>
+                                <div style="display:inline-flex; align-items:center; gap:10px;">
+                                    <button type="button" class="text-action" onclick="document.getElementById('avatarFileInput').click()">Upload Photo</button>
+                                    <button type="button" class="text-action" style="color:var(--text-muted);" onclick="resetProfileAvatar()">Use Initials</button>
+                                </div>
+                            </div>
+                            <input type="file" id="avatarFileInput" accept="image/*" style="display:none;" onchange="handleAvatarUpload(this)">
+                            <div class="avatar-picker-grid" id="avatarPresetGrid"></div>
                         </div>
 
                         <div class="hero-stats" style="margin-top:16px;">
@@ -3313,8 +3400,9 @@
                 <button class="close-btn" onclick="closeModal('expenseModal')">&times;</button>
             </div>
 
-            <form id="expenseForm" onsubmit="saveExpense(event)">
+                        <form id="expenseForm" onsubmit="saveExpense(event)">
                 <input type="hidden" id="editExpenseId">
+                <input type="hidden" id="editExpenseSource" value="active">
 
                 <!-- Smart AI Receipt Scanner -->
                 <div class="receipt-zone">
@@ -3772,8 +3860,20 @@
         let currentUser = null;
         let unsubscribeState = null;
         let state = createDefaultState();
-        let receiptCache = {};
+                let receiptCache = {};
         let userDisplayName = '';
+        let userAvatarData = '';
+
+        const AVATAR_PRESETS = [
+            { id: 'compass', svg: '<circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>' },
+            { id: 'wallet', svg: '<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>' },
+            { id: 'mountain', svg: '<path d="m8 3 4 8 5-5 5 15H2L8 3z"/>' },
+            { id: 'bolt', svg: '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>' },
+            { id: 'shield', svg: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>' },
+            { id: 'crown', svg: '<path d="m2 4 3 12h14l3-12-6 7-4-7-4 7-6-7zm3 16h14"/>' },
+            { id: 'briefcase', svg: '<rect width="20" height="14" x="2" y="7" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>' },
+            { id: 'star', svg: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>' }
+        ];
 
                 let activeCategoryFilter = 'ALL';
         let activeMerchantFilter = 'ALL';
@@ -3920,8 +4020,9 @@
         initCategoryPicker();
 
         // ==================== STORAGE KEY HELPERS ====================
-        function stateKeyFor(uid) { return `papertrail_v2_state_${uid}`; }
+                function stateKeyFor(uid) { return `papertrail_v2_state_${uid}`; }
         function receiptsKeyFor(uid) { return `papertrail_v2_receipts_${uid}`; }
+        function avatarKeyFor(uid) { return `papertrail_v2_avatar_${uid}`; }
 
         // ==================== THEME MANAGEMENT ====================
         function applyTheme(theme) {
@@ -4302,11 +4403,13 @@
             const isFirstLaunch = !hasCompletedInitialSplash;
             hasCompletedInitialSplash = true;
 
-            if (!user) {
+                        if (!user) {
                 currentUser = null;
                 userDisplayName = '';
+                userAvatarData = '';
                 state = createDefaultState();
                 receiptCache = {};
+                clearAllDashboardFilters();
                 morphSplashIntoLoginCard(isFirstLaunch);
                 return;
             }
@@ -4324,11 +4427,16 @@
             unlockAppUI(true);
             startRealtimeCloudSync(user.uid);
 
-            if (navigator.onLine) {
+                        if (navigator.onLine) {
                 try {
                     const profileSnap = await getDoc(doc(db, 'users', user.uid, 'meta', 'profile'));
-                    if (profileSnap.exists() && profileSnap.data().name) {
-                        userDisplayName = profileSnap.data().name;
+                    if (profileSnap.exists()) {
+                        const pData = profileSnap.data();
+                        if (pData.name) userDisplayName = pData.name;
+                        if (pData.avatar !== undefined) {
+                            userAvatarData = pData.avatar || '';
+                            localStorage.setItem(avatarKeyFor(user.uid), userAvatarData);
+                        }
                         renderProfile();
                     }
                 } catch (err) {
@@ -4356,7 +4464,7 @@
                 }
             }
 
-            const rawReceipts = localStorage.getItem(receiptsKeyFor(uid));
+                        const rawReceipts = localStorage.getItem(receiptsKeyFor(uid));
             if (rawReceipts) {
                 try {
                     receiptCache = JSON.parse(rawReceipts) || {};
@@ -4364,6 +4472,8 @@
                     receiptCache = {};
                 }
             }
+
+            userAvatarData = localStorage.getItem(avatarKeyFor(uid)) || '';
 
             checkAndRolloverCycle(false);
         }
@@ -4864,7 +4974,7 @@
                 return;
             }
 
-                        container.innerHTML = state.history.map(arc => {
+                                    container.innerHTML = state.history.map(arc => {
                 const items = arc.items || [];
                 const receiptTotal = items.filter(i => Boolean(i.hasReceipt || i.receipt || receiptCache[i.id])).length;
                 const arcTotal = Number(arc.total) || items.reduce((sum, i) => sum + Number(i.amount || 0), 0);
@@ -4907,8 +5017,12 @@
                         </div>
                         <div class="history-details" id="details-${arc.id}">
                             <div class="history-toolbar">
-                                <span style="font-size:11px; color:var(--text-muted); text-transform:uppercase; font-weight:700;">Category Breakdown</span>
-                                <button class="text-action" onclick="exportCSV('${arc.id}')">Export Cycle CSV</button>
+                                <span style="font-size:11px; color:var(--text-muted); text-transform:uppercase; font-weight:700;">Cycle Actions</span>
+                                <div class="history-toolbar-actions">
+                                    <button type="button" class="text-action mint" onclick="restoreArchivedCycle('${arc.id}')">Restore to Active</button>
+                                    <button type="button" class="text-action" onclick="exportCSV('${arc.id}')">Export CSV</button>
+                                    <button type="button" class="text-action danger" onclick="deleteArchivedCycle('${arc.id}')">Delete Cycle</button>
+                                </div>
                             </div>
                             ${catSummaryHtml}
                             <div style="font-size:11px; color:var(--text-muted); text-transform:uppercase; font-weight:700; padding:6px 0 4px;">Recorded Items</div>
@@ -4916,7 +5030,7 @@
                                 const hasImg = Boolean(item.hasReceipt || item.receipt || receiptCache[item.id]);
                                 return `
                                     <div class="history-mini-item" onclick="openExpenseDetail('${item.id}', '${arc.id}')">
-                                        <div>
+                                        <div style="min-width:0; flex:1;">
                                             <div class="mini-item-title-row">
                                                 <span class="mini-item-icon">${getCategorySvg(item.category, 14)}</span>
                                                 <span>${escapeHtml(item.title)}</span>
@@ -4926,7 +5040,15 @@
                                                 ${item.date} • ${escapeHtml(item.category)} • ${escapeHtml(item.payment)}
                                             </div>
                                         </div>
-                                        <div style="font-family:'JetBrains Mono', monospace; font-weight:700;">${formatMoney(item.amount)}</div>
+                                        <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
+                                            <div style="font-family:'JetBrains Mono', monospace; font-weight:700;">${formatMoney(item.amount)}</div>
+                                            <button type="button" class="mini-del-btn" title="Delete archived entry" onclick="event.stopPropagation(); deleteArchivedExpense('${arc.id}', '${item.id}')">
+                                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                                    <polyline points="3 6 5 6 21 6"/>
+                                                    <path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6m5 0V4a1 1 0 011-1h2a1 1 0 011 1v2"/>
+                                                </svg>
+                                            </button>
+                                        </div>
                                     </div>
                                 `;
                             }).join('')}
@@ -4939,6 +5061,135 @@
         function toggleHistoryDetails(arcId) {
             const el = document.getElementById(`details-${arcId}`);
             if (el) el.classList.toggle('open');
+        }
+
+        async function restoreArchivedCycle(arcId) {
+            const arc = state.history.find(h => h.id === arcId);
+            if (!arc) return;
+
+            const items = arc.items || [];
+            const arcTotal = Number(arc.total) || items.reduce((sum, i) => sum + Number(i.amount || 0), 0);
+
+            const confirmed = await showAppDialog({
+                variant: 'info',
+                icon: 'archive',
+                title: 'Restore Cycle to Active',
+                subtitle: 'Undo archive',
+                message: 'Move all expenses from this archived period back into your Active Trail and remove this archive entry?',
+                summary: {
+                    leftTop: arc.label || 'Archived Cycle',
+                    rightTop: formatMoney(arcTotal),
+                    rightTone: 'mint',
+                    leftBottom: `${items.length} ${items.length === 1 ? 'expense' : 'expenses'}`,
+                    rightBottom: 'Active Trail'
+                },
+                confirmText: 'Restore to Active',
+                cancelText: 'Cancel'
+            });
+
+            if (!confirmed) return;
+
+            const existingIds = new Set(state.activeExpenses.map(e => e.id));
+            const restoredItems = items.filter(item => !existingIds.has(item.id));
+            state.activeExpenses = [...restoredItems, ...state.activeExpenses];
+            state.history = state.history.filter(h => h.id !== arcId);
+
+            await syncStateToCloud();
+            switchView('dashboard');
+            showRolloverBanner(`Restored ${items.length} ${items.length === 1 ? 'expense' : 'expenses'} (${formatMoney(arcTotal)}) back to Active Trail.`);
+        }
+
+        async function deleteArchivedCycle(arcId) {
+            const arc = state.history.find(h => h.id === arcId);
+            if (!arc) return;
+
+            const items = arc.items || [];
+            const arcTotal = Number(arc.total) || items.reduce((sum, i) => sum + Number(i.amount || 0), 0);
+
+            const confirmed = await showAppDialog({
+                variant: 'danger',
+                title: 'Delete Archived Cycle',
+                subtitle: 'Permanent removal',
+                message: 'Delete this entire archived cycle and all of its entries permanently?',
+                summary: {
+                    leftTop: arc.label || 'Archived Cycle',
+                    rightTop: formatMoney(arcTotal),
+                    rightTone: 'danger',
+                    leftBottom: `${items.length} ${items.length === 1 ? 'expense' : 'expenses'}`,
+                    rightBottom: 'History Archive'
+                },
+                confirmText: 'Delete Cycle',
+                cancelText: 'Cancel'
+            });
+
+            if (!confirmed) return;
+
+            items.forEach(item => {
+                delete receiptCache[item.id];
+                if (currentUser) {
+                    deleteDoc(doc(db, 'users', currentUser.uid, 'receipts', item.id)).catch(() => {});
+                }
+            });
+
+            state.history = state.history.filter(h => h.id !== arcId);
+            renderHistory();
+            renderProfile();
+            await syncStateToCloud();
+        }
+
+        async function deleteArchivedExpense(arcId, itemId) {
+            const arc = state.history.find(h => h.id === arcId);
+            if (!arc) return;
+            const target = (arc.items || []).find(i => i.id === itemId);
+            if (!target) return;
+
+            const formattedDate = target.date
+                ? parseLocalDate(target.date).toLocaleDateString('en-US', {
+                      month: 'short',
+                      day: 'numeric',
+                      year: 'numeric'
+                  })
+                : '';
+
+            const confirmed = await showAppDialog({
+                variant: 'danger',
+                title: 'Delete Archived Entry',
+                subtitle: arc.label || 'Archived Cycle',
+                message: 'Remove this entry from your archived cycle? The cycle total will update automatically.',
+                summary: {
+                    leftTop: target.title || 'Untitled Expense',
+                    rightTop: formatMoney(target.amount),
+                    rightTone: 'danger',
+                    leftBottom: `${formattedDate} • ${target.category}`,
+                    rightBottom: target.payment || 'Archived'
+                },
+                confirmText: 'Delete Entry',
+                cancelText: 'Cancel'
+            });
+
+            if (!confirmed) return;
+
+            arc.items = (arc.items || []).filter(i => i.id !== itemId);
+            delete receiptCache[itemId];
+            if (currentUser) {
+                deleteDoc(doc(db, 'users', currentUser.uid, 'receipts', itemId)).catch(() => {});
+            }
+
+            let cycleStillExists = false;
+            if (arc.items.length === 0) {
+                state.history = state.history.filter(h => h.id !== arcId);
+            } else {
+                arc.total = arc.items.reduce((sum, i) => sum + Number(i.amount || 0), 0);
+                cycleStillExists = true;
+            }
+
+            renderHistory();
+            renderProfile();
+            if (cycleStillExists) {
+                const detailsEl = document.getElementById(`details-${arcId}`);
+                if (detailsEl) detailsEl.classList.add('open');
+            }
+            await syncStateToCloud();
         }
 
         // ==================== SETTINGS RENDERING & ACTIONS ====================
@@ -5076,7 +5327,7 @@
             return src.slice(0, 2).toUpperCase();
         }
 
-        function renderProfile() {
+                function renderProfile() {
             if (!currentUser) return;
 
             const displayName = userDisplayName || currentUser.displayName || (currentUser.email ? currentUser.email.split('@')[0] : 'PaperTrail User');
@@ -5085,10 +5336,26 @@
             document.getElementById('profileNameInput').value = displayName;
 
             const avatarEl = document.getElementById('profileAvatar');
-            if (currentUser.photoURL) {
+            const selectedPresetId = userAvatarData.startsWith('preset:') ? userAvatarData.slice(7) : '';
+
+            if (userAvatarData.startsWith('data:image/')) {
+                avatarEl.innerHTML = `<img src="${escapeAttr(userAvatarData)}" alt="Profile Avatar">`;
+            } else if (selectedPresetId) {
+                const preset = AVATAR_PRESETS.find(p => p.id === selectedPresetId) || AVATAR_PRESETS[0];
+                avatarEl.innerHTML = `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${preset.svg}</svg>`;
+            } else if (currentUser.photoURL) {
                 avatarEl.innerHTML = `<img src="${escapeAttr(currentUser.photoURL)}" alt="Profile Avatar">`;
             } else {
                 avatarEl.innerText = getInitials(displayName, currentUser.email);
+            }
+
+            const presetGrid = document.getElementById('avatarPresetGrid');
+            if (presetGrid) {
+                presetGrid.innerHTML = AVATAR_PRESETS.map(preset => `
+                    <button type="button" class="avatar-preset-btn ${selectedPresetId === preset.id ? 'selected' : ''}" title="${escapeAttr(preset.id)}" onclick="selectAvatarPreset('${escapeAttr(preset.id)}')">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${preset.svg}</svg>
+                    </button>
+                `).join('');
             }
 
             const providerId = (currentUser.providerData && currentUser.providerData[0])
@@ -5106,6 +5373,69 @@
                 return sum + arc.items.filter(i => Boolean(i.hasReceipt || i.receipt || receiptCache[i.id])).length;
             }, 0);
             document.getElementById('profileTotalReceipts').innerText = activeReceipts + archivedReceipts;
+        }
+
+                async function persistProfileAvatar(avatarValue) {
+            if (!currentUser) return;
+            userAvatarData = avatarValue || '';
+            try {
+                if (userAvatarData) {
+                    localStorage.setItem(avatarKeyFor(currentUser.uid), userAvatarData);
+                } else {
+                    localStorage.removeItem(avatarKeyFor(currentUser.uid));
+                }
+            } catch (err) {
+                console.warn('Local avatar cache warning:', err);
+            }
+            renderProfile();
+
+            try {
+                await setDoc(doc(db, 'users', currentUser.uid, 'meta', 'profile'), {
+                    avatar: userAvatarData,
+                    updatedAt: Date.now()
+                }, { merge: true });
+            } catch (err) {
+                console.warn('Could not sync profile avatar to cloud:', err);
+            }
+        }
+
+        function selectAvatarPreset(presetId) {
+            persistProfileAvatar(`preset:${presetId}`);
+        }
+
+        function resetProfileAvatar() {
+            persistProfileAvatar('');
+        }
+
+        function handleAvatarUpload(input) {
+            const file = input.files && input.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(evt) {
+                const img = new Image();
+                img.onload = function() {
+                    const size = 160;
+                    const minSide = Math.min(img.width, img.height);
+                    const sx = (img.width - minSide) / 2;
+                    const sy = (img.height - minSide) / 2;
+
+                    const canvas = document.createElement('canvas');
+                    canvas.width = size;
+                    canvas.height = size;
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+
+                    const compressedAvatar = canvas.toDataURL('image/jpeg', 0.78);
+                    input.value = '';
+                    persistProfileAvatar(compressedAvatar);
+                };
+                img.onerror = function() {
+                    input.value = '';
+                };
+                img.src = evt.target.result;
+            };
+            reader.readAsDataURL(file);
         }
 
         async function saveDisplayName() {
@@ -5629,19 +5959,26 @@
             if (!amountEl.value) amountEl.focus();
         }
 
-        async function openExpenseModal(editId = null) {
+                async function openExpenseModal(editId = null, sourceId = 'active') {
             const form = document.getElementById('expenseForm');
             form.reset();
             clearReceiptImage();
             handlePaymentChange('Apple Pay');
             toggleSplitMode(false);
             document.getElementById('splitToggleRow').style.display = editId ? 'none' : 'flex';
+            document.getElementById('editExpenseSource').value = sourceId || 'active';
             renderQuickMerchantChips(Boolean(editId));
 
             if (editId) {
-                const item = state.activeExpenses.find(e => e.id === editId);
+                let item = null;
+                if (sourceId === 'active') {
+                    item = state.activeExpenses.find(e => e.id === editId);
+                } else {
+                    const arc = state.history.find(h => h.id === sourceId);
+                    if (arc) item = (arc.items || []).find(e => e.id === editId);
+                }
                 if (!item) return;
-                document.getElementById('modalHeading').innerText = 'Edit Expense';
+                document.getElementById('modalHeading').innerText = sourceId === 'active' ? 'Edit Expense' : 'Edit Archived Expense';
                 document.getElementById('saveExpenseBtn').innerText = 'Update & Sync';
                 document.getElementById('editExpenseId').value = item.id;
                 document.getElementById('expAmount').value = item.amount;
@@ -5734,6 +6071,7 @@
             checkAndRolloverCycle(false);
 
             const editId = document.getElementById('editExpenseId').value;
+            const editSource = document.getElementById('editExpenseSource').value || 'active';
             const amount = parseFloat(document.getElementById('expAmount').value);
             const title = document.getElementById('expTitle').value.trim();
             const category = document.getElementById('expCategory').value || 'Other';
@@ -5860,6 +6198,33 @@
                 } else if (editId) {
                     delete receiptCache[expenseId];
                     deleteDoc(doc(db, 'users', currentUser.uid, 'receipts', expenseId)).catch(() => {});
+                }
+
+                                if (editId && editSource !== 'active') {
+                    const arc = state.history.find(h => h.id === editSource);
+                    if (arc && Array.isArray(arc.items)) {
+                        const idx = arc.items.findIndex(item => item.id === editId);
+                        if (idx !== -1) {
+                            arc.items[idx] = {
+                                ...arc.items[idx],
+                                amount,
+                                title,
+                                category,
+                                date,
+                                payment,
+                                note,
+                                hasReceipt
+                            };
+                            arc.total = arc.items.reduce((sum, i) => sum + Number(i.amount || 0), 0);
+                        }
+                    }
+
+                    closeModal('expenseModal');
+                    switchView('history');
+                    const detailsEl = document.getElementById(`details-${editSource}`);
+                    if (detailsEl) detailsEl.classList.add('open');
+                    await syncStateToCloud();
+                    return;
                 }
 
                 if (editId) {
@@ -6013,21 +6378,21 @@
                 noteBox.style.display = 'none';
             }
 
-            // Bottom Action Bar (Active entries only)
+            // Bottom Action Bar (Active & Archived entries)
             const actionBar = document.getElementById('detailActionBar');
-            if (isActive) {
-                actionBar.style.display = 'grid';
-                document.getElementById('detailEditBtn').onclick = () => {
-                    closeModal('expenseDetailModal');
-                    openExpenseModal(item.id);
-                };
-                document.getElementById('detailDeleteBtn').onclick = () => {
-                    closeModal('expenseDetailModal');
+            actionBar.style.display = 'grid';
+            document.getElementById('detailEditBtn').onclick = () => {
+                closeModal('expenseDetailModal');
+                openExpenseModal(item.id, sourceId);
+            };
+            document.getElementById('detailDeleteBtn').onclick = () => {
+                closeModal('expenseDetailModal');
+                if (isActive) {
                     deleteExpense(item.id);
-                };
-            } else {
-                actionBar.style.display = 'none';
-            }
+                } else {
+                    deleteArchivedExpense(sourceId, item.id);
+                }
+            };
 
             // Embedded Receipt Preview
             const receiptBox = document.getElementById('detailReceiptBox');
@@ -6266,12 +6631,18 @@
             clearAllDashboardFilters,
             renderDashboard,
             toggleHistoryDetails,
+            restoreArchivedCycle,
+            deleteArchivedCycle,
+            deleteArchivedExpense,
             updateCycleMode,
             updateWeekStart,
             updateBudgetTarget,
             updateTheme,
             toggleThemeQuick,
             saveDisplayName,
+            selectAvatarPreset,
+            resetProfileAvatar,
+            handleAvatarUpload,
             manualArchiveCurrent,
             downloadBackupJSON,
             clearAllData,
