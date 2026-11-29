@@ -2136,6 +2136,64 @@
             justify-content: center;
         }
 
+                /* Quick-Repeat Merchant Chips */
+        .quick-merchants-wrap {
+            display: none;
+            margin-bottom: 12px;
+        }
+
+        .quick-merchants-wrap.show {
+            display: block;
+        }
+
+        .quick-merchants-label {
+            font-size: 11px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--text-muted);
+            margin-bottom: 6px;
+        }
+
+        .quick-merchants-strip {
+            display: flex;
+            gap: 7px;
+            overflow-x: auto;
+            padding-bottom: 2px;
+            scrollbar-width: none;
+        }
+
+        .quick-merchants-strip::-webkit-scrollbar {
+            display: none;
+        }
+
+        .quick-merchant-chip {
+            flex: 0 0 auto;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            background: var(--bg-input);
+            border: 1px solid var(--border-strong);
+            color: var(--text-main);
+            border-radius: 999px;
+            padding: 6px 11px;
+            font-size: 12px;
+            font-weight: 600;
+            font-family: inherit;
+            cursor: pointer;
+            transition: border-color 0.16s ease, background 0.16s ease;
+        }
+
+        .quick-merchant-chip:hover {
+            border-color: var(--mint);
+            background: var(--accent-soft);
+        }
+
+        .quick-merchant-chip svg {
+            color: var(--cyan);
+            flex-shrink: 0;
+        }
+
         .amount-box {
             display: flex;
             align-items: center;
@@ -3213,10 +3271,17 @@
                     <input type="number" id="expAmount" class="amount-input" placeholder="0.00" step="0.01" min="0.01" inputmode="decimal" oninput="updateSplitSummary()" required>
                 </div>
 
+                                <!-- Quick-Repeat Frequent Merchants -->
+                <div class="quick-merchants-wrap" id="quickMerchantsWrap">
+                    <div class="quick-merchants-label">Quick Repeat</div>
+                    <div class="quick-merchants-strip" id="quickMerchantsStrip"></div>
+                </div>
+
                 <div class="field-group" style="margin-top:0;">
                     <label class="field-label" for="expTitle">Merchant / What You Bought</label>
                     <input type="text" id="expTitle" class="text-input" placeholder="e.g. Costco, Sheetz Fuel, Coffee..." required>
                 </div>
+
 
                 <div class="form-grid-2">
                     <div class="field-group">
@@ -5257,6 +5322,98 @@
             }
         }
 
+                let quickMerchantPresets = [];
+
+        function renderQuickMerchantChips(isEditing) {
+            const wrap = document.getElementById('quickMerchantsWrap');
+            const strip = document.getElementById('quickMerchantsStrip');
+            if (!wrap || !strip) return;
+
+            if (isEditing) {
+                wrap.classList.remove('show');
+                return;
+            }
+
+            const allEntries = [
+                ...state.activeExpenses,
+                ...state.history.flatMap(arc => arc.items || [])
+            ];
+
+            const freqMap = new Map();
+            allEntries.forEach(item => {
+                const rawTitle = (item.title || '').trim();
+                if (!rawTitle) return;
+                const key = rawTitle.toLowerCase();
+                const existing = freqMap.get(key);
+                if (existing) {
+                    existing.count += 1;
+                    if ((item.createdAt || 0) > existing.latestTs) {
+                        existing.title = rawTitle;
+                        existing.category = item.category || existing.category;
+                        existing.payment = item.payment || existing.payment;
+                        existing.latestTs = item.createdAt || 0;
+                    }
+                } else {
+                    freqMap.set(key, {
+                        title: rawTitle,
+                        category: item.category || 'Other',
+                        payment: item.payment || 'Apple Pay',
+                        count: 1,
+                        latestTs: item.createdAt || 0
+                    });
+                }
+            });
+
+            quickMerchantPresets = Array.from(freqMap.values())
+                .sort((a, b) => b.count - a.count || b.latestTs - a.latestTs)
+                .slice(0, 4);
+
+            if (quickMerchantPresets.length === 0) {
+                wrap.classList.remove('show');
+                return;
+            }
+
+            strip.innerHTML = quickMerchantPresets.map((preset, idx) => `
+                <button type="button" class="quick-merchant-chip" onclick="applyQuickMerchant(${idx})">
+                    ${getCategorySvg(preset.category, 13)}
+                    <span>${escapeHtml(preset.title)}</span>
+                </button>
+            `).join('');
+
+            wrap.classList.add('show');
+        }
+
+        function applyQuickMerchant(index) {
+            const preset = quickMerchantPresets[index];
+            if (!preset) return;
+
+            const titleEl = document.getElementById('expTitle');
+            titleEl.value = preset.title;
+            highlightAutoFilledField(titleEl);
+
+            if (!isSplitMode) {
+                selectExpenseCategory(preset.category);
+                highlightAutoFilledField(document.getElementById('catSelectTrigger'));
+            }
+
+            const paymentSelect = document.getElementById('expPayment');
+            const hasPreset = Array.from(paymentSelect.options).some(
+                opt => opt.value === preset.payment && opt.value !== '__custom__'
+            );
+            if (hasPreset) {
+                paymentSelect.value = preset.payment;
+                handlePaymentChange(preset.payment);
+            } else if (preset.payment) {
+                paymentSelect.value = '__custom__';
+                handlePaymentChange('__custom__');
+                document.getElementById('expCustomPayment').value = preset.payment;
+            }
+            highlightAutoFilledField(paymentSelect);
+
+            const amountEl = document.getElementById('expAmount');
+            if (!amountEl.value) amountEl.focus();
+        }
+
         async function openExpenseModal(editId = null) {
             const form = document.getElementById('expenseForm');
             form.reset();
@@ -5264,6 +5421,7 @@
             handlePaymentChange('Apple Pay');
             toggleSplitMode(false);
             document.getElementById('splitToggleRow').style.display = editId ? 'none' : 'flex';
+            renderQuickMerchantChips(Boolean(editId));
 
             if (editId) {
                 const item = state.activeExpenses.find(e => e.id === editId);
@@ -5901,6 +6059,7 @@
             downloadBackupJSON,
             clearAllData,
             openExpenseModal,
+            applyQuickMerchant,
             toggleCategoryPicker,
             selectExpenseCategory,
             handlePaymentChange,
