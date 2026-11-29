@@ -836,6 +836,77 @@
             font-weight: 600;
         }
 
+                /* Top Merchants Rollup */
+        .merchant-panel {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            padding: 16px 18px;
+            margin-top: 14px;
+            box-shadow: var(--card-shadow);
+        }
+
+        .merchant-panel .section-header {
+            margin-top: 0;
+        }
+
+        .merchant-list {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .merchant-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            background: var(--bg-input);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            padding: 9px 11px;
+            cursor: pointer;
+            transition: all 0.16s ease;
+        }
+
+        .merchant-row:hover {
+            border-color: var(--border-strong);
+            background: var(--bg-card-hover);
+        }
+
+        .merchant-row.active {
+            border-color: var(--mint);
+            background: var(--accent-soft);
+        }
+
+        .merchant-row-left {
+            min-width: 0;
+            flex: 1;
+        }
+
+        .merchant-row-name {
+            font-size: 12.5px;
+            font-weight: 600;
+            color: var(--text-main);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .merchant-row-sub {
+            font-size: 11px;
+            color: var(--text-muted);
+            margin-top: 1px;
+        }
+
+        .merchant-row-amt {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 12.5px;
+            font-weight: 700;
+            color: var(--mint);
+            flex-shrink: 0;
+        }
+
         /* --- Search Bar --- */
         .search-wrap {
             position: relative;
@@ -2976,12 +3047,20 @@
                             </div>
                         </section>
 
-                        <div class="cat-panel">
+                                                <div class="cat-panel">
                             <div class="section-header">
                                 <span class="section-title">Category Breakdown</span>
                                 <button class="text-action" id="clearFilterBtn" style="display:none;" onclick="setCategoryFilter('ALL')">Reset Filter</button>
                             </div>
                             <div class="cat-strip" id="categoryStrip"></div>
+                        </div>
+
+                        <div class="merchant-panel" id="topMerchantsPanel" style="display:none;">
+                            <div class="section-header">
+                                <span class="section-title">Top Merchants</span>
+                                <button class="text-action" id="clearMerchantBtn" style="display:none;" onclick="setMerchantFilter('ALL')">Clear</button>
+                            </div>
+                            <div class="merchant-list" id="topMerchantsList"></div>
                         </div>
                     </div>
 
@@ -3664,7 +3743,13 @@
         let receiptCache = {};
         let userDisplayName = '';
 
-        let activeCategoryFilter = 'ALL';
+                let activeCategoryFilter = 'ALL';
+        let activeMerchantFilter = 'ALL';
+
+        function setMerchantFilter(merchantKey) {
+            activeMerchantFilter = (activeMerchantFilter === merchantKey) ? 'ALL' : merchantKey;
+            renderDashboard();
+        }
         let pendingReceiptDataUrl = null;
         let authFormMode = 'signin';
         let activeCameraStream = null;
@@ -4587,15 +4672,64 @@
                 }).join('');
             }
 
+                        const merchantTotals = new Map();
+            expenses.forEach(e => {
+                const rawTitle = (e.title || 'Untitled').trim();
+                const key = rawTitle.toLowerCase();
+                const current = merchantTotals.get(key);
+                if (current) {
+                    current.amount += Number(e.amount || 0);
+                    current.count += 1;
+                } else {
+                    merchantTotals.set(key, {
+                        key,
+                        name: rawTitle,
+                        amount: Number(e.amount || 0),
+                        count: 1
+                    });
+                }
+            });
+
+            if (activeMerchantFilter !== 'ALL' && !merchantTotals.has(activeMerchantFilter)) {
+                activeMerchantFilter = 'ALL';
+            }
+
+            const topMerchants = Array.from(merchantTotals.values())
+                .sort((a, b) => b.amount - a.amount)
+                .slice(0, 5);
+
+            const merchantPanel = document.getElementById('topMerchantsPanel');
+            const merchantList = document.getElementById('topMerchantsList');
+            const clearMerchantBtn = document.getElementById('clearMerchantBtn');
+
+            if (merchantPanel && merchantList && clearMerchantBtn) {
+                if (topMerchants.length === 0) {
+                    merchantPanel.style.display = 'none';
+                } else {
+                    merchantPanel.style.display = 'block';
+                    clearMerchantBtn.style.display = activeMerchantFilter !== 'ALL' ? 'inline-block' : 'none';
+                    merchantList.innerHTML = topMerchants.map(m => `
+                        <div class="merchant-row ${activeMerchantFilter === m.key ? 'active' : ''}" onclick="setMerchantFilter('${escapeAttr(m.key)}')">
+                            <div class="merchant-row-left">
+                                <div class="merchant-row-name">${escapeHtml(m.name)}</div>
+                                <div class="merchant-row-sub">${m.count} ${m.count === 1 ? 'visit' : 'visits'}</div>
+                            </div>
+                            <div class="merchant-row-amt">${formatMoney(m.amount)}</div>
+                        </div>
+                    `).join('');
+                }
+            }
+
             const query = (document.getElementById('searchInput').value || '').trim().toLowerCase();
             const filtered = expenses.filter(e => {
                 const matchesCat = activeCategoryFilter === 'ALL' || e.category === activeCategoryFilter;
+                const matchesMerchant = activeMerchantFilter === 'ALL' || (e.title || 'Untitled').trim().toLowerCase() === activeMerchantFilter;
                 const matchesSearch = !query ||
                     e.title.toLowerCase().includes(query) ||
                     e.category.toLowerCase().includes(query) ||
                     e.payment.toLowerCase().includes(query) ||
                     (e.note && e.note.toLowerCase().includes(query));
-                return matchesCat && matchesSearch;
+                return matchesCat && matchesMerchant && matchesSearch;
             });
 
             const listEl = document.getElementById('activeExpenseList');
@@ -6066,6 +6200,7 @@
             dismissRolloverBanner,
             exportCSV,
             setCategoryFilter,
+            setMerchantFilter,
             renderDashboard,
             toggleHistoryDetails,
             updateCycleMode,
