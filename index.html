@@ -913,6 +913,33 @@
             margin-bottom: 12px;
         }
 
+                /* Active Filter Status Strip */
+        .active-filters-bar {
+            display: none;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            background: var(--accent-soft);
+            border: 1px solid var(--accent-border);
+            border-radius: var(--radius-sm);
+            padding: 8px 12px;
+            margin-bottom: 12px;
+            font-size: 12px;
+            color: var(--text-main);
+        }
+
+        .active-filters-bar.show {
+            display: flex;
+        }
+
+        .active-filters-text {
+            min-width: 0;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            font-weight: 600;
+        }
+
         .search-wrap svg {
             position: absolute;
             left: 13px;
@@ -3071,11 +3098,16 @@
                             <span style="font-size:11px; color:var(--text-muted);" id="cycleCountdown"></span>
                         </div>
 
-                        <div class="search-wrap">
+                                                <div class="search-wrap">
                             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                                 <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 103.5 10.5a7.5 7.5 0 0013.15 6.15z"/>
                             </svg>
                             <input type="text" id="searchInput" class="search-input" placeholder="Search merchant, category, payment, or note..." oninput="renderDashboard()">
+                        </div>
+
+                        <div class="active-filters-bar" id="activeFiltersBar">
+                            <span class="active-filters-text" id="activeFiltersText">Filtered</span>
+                            <button type="button" class="text-action" style="flex-shrink:0;" onclick="clearAllDashboardFilters()">Clear All</button>
                         </div>
 
                         <div class="expense-list" id="activeExpenseList"></div>
@@ -3746,8 +3778,16 @@
                 let activeCategoryFilter = 'ALL';
         let activeMerchantFilter = 'ALL';
 
-        function setMerchantFilter(merchantKey) {
+                function setMerchantFilter(merchantKey) {
             activeMerchantFilter = (activeMerchantFilter === merchantKey) ? 'ALL' : merchantKey;
+            renderDashboard();
+        }
+
+        function clearAllDashboardFilters() {
+            activeCategoryFilter = 'ALL';
+            activeMerchantFilter = 'ALL';
+            const searchEl = document.getElementById('searchInput');
+            if (searchEl) searchEl.value = '';
             renderDashboard();
         }
         let pendingReceiptDataUrl = null;
@@ -4720,7 +4760,10 @@
                 }
             }
 
-            const query = (document.getElementById('searchInput').value || '').trim().toLowerCase();
+                        const searchInputEl = document.getElementById('searchInput');
+            const rawQuery = (searchInputEl ? searchInputEl.value : '').trim();
+            const query = rawQuery.toLowerCase();
+
             const filtered = expenses.filter(e => {
                 const matchesCat = activeCategoryFilter === 'ALL' || e.category === activeCategoryFilter;
                 const matchesMerchant = activeMerchantFilter === 'ALL' || (e.title || 'Untitled').trim().toLowerCase() === activeMerchantFilter;
@@ -4731,6 +4774,25 @@
                     (e.note && e.note.toLowerCase().includes(query));
                 return matchesCat && matchesMerchant && matchesSearch;
             });
+
+            const filtersBar = document.getElementById('activeFiltersBar');
+            const filtersText = document.getElementById('activeFiltersText');
+            if (filtersBar && filtersText) {
+                const activeTags = [];
+                if (activeCategoryFilter !== 'ALL') activeTags.push(`Category: ${activeCategoryFilter}`);
+                if (activeMerchantFilter !== 'ALL') {
+                    const matchedMerchant = merchantTotals.get(activeMerchantFilter);
+                    activeTags.push(`Merchant: ${matchedMerchant ? matchedMerchant.name : activeMerchantFilter}`);
+                }
+                if (query) activeTags.push(`Search: "${rawQuery}"`);
+
+                if (activeTags.length > 0) {
+                    filtersText.innerText = `Showing ${filtered.length} of ${expenses.length} • ${activeTags.join(' • ')}`;
+                    filtersBar.classList.add('show');
+                } else {
+                    filtersBar.classList.remove('show');
+                }
+            }
 
             const listEl = document.getElementById('activeExpenseList');
             if (filtered.length === 0) {
@@ -6201,6 +6263,7 @@
             exportCSV,
             setCategoryFilter,
             setMerchantFilter,
+            clearAllDashboardFilters,
             renderDashboard,
             toggleHistoryDetails,
             updateCycleMode,
