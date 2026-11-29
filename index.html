@@ -3881,9 +3881,15 @@
 
         setSyncIndicator('synced');
 
+                let pendingScanQueued = false;
+
         window.addEventListener('online', () => {
             setSyncIndicator('syncing');
             syncStateToCloud();
+            if (pendingScanQueued && pendingReceiptDataUrl) {
+                pendingScanQueued = false;
+                scanReceiptWithAI(pendingReceiptDataUrl);
+            }
         });
         window.addEventListener('offline', () => setSyncIndicator('offline'));
 
@@ -5097,12 +5103,19 @@
             scanReceiptWithAI(pendingReceiptDataUrl);
         }
 
-        async function scanReceiptWithAI(dataUrl) {
+                async function scanReceiptWithAI(dataUrl) {
             if (activeScanAbortController) {
                 activeScanAbortController.abort();
             }
             activeScanAbortController = new AbortController();
 
+            if (!navigator.onLine) {
+                pendingScanQueued = true;
+                setScanStatus('error', 'Offline — receipt queued; will auto-scan when reconnected');
+                return;
+            }
+
+            pendingScanQueued = false;
             setScanStatus('scanning', 'Scanning receipt & extracting fields...');
 
             try {
@@ -5193,18 +5206,24 @@
                 } else {
                     setScanStatus('error', 'Scan succeeded but returned empty fields — enter manually');
                 }
-            } catch (err) {
+                        } catch (err) {
                 if (err.name === 'AbortError') return;
                 console.error('AI receipt scan error:', err);
-                setScanStatus('error', `Scan failed (${err.message})`);
+                if (!navigator.onLine) {
+                    pendingScanQueued = true;
+                    setScanStatus('error', 'Connection lost — receipt queued for auto-scan');
+                } else {
+                    setScanStatus('error', `Scan failed (${err.message})`);
+                }
             }
         }
 
-        function clearReceiptImage() {
+                function clearReceiptImage() {
             if (activeScanAbortController) {
                 activeScanAbortController.abort();
                 activeScanAbortController = null;
             }
+            pendingScanQueued = false;
             stopCameraStream();
             pendingReceiptDataUrl = null;
             document.getElementById('cameraInput').value = '';
