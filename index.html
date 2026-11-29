@@ -2371,18 +2371,26 @@
             color: var(--text-main);
         }
 
-        .close-btn {
+            .close-btn {
             width: 32px;
             height: 32px;
             border-radius: 50%;
             background: var(--bg-input);
             border: 1px solid var(--border);
             color: var(--text-secondary);
-            font-size: 18px;
+            padding: 0;
+            line-height: 0;
             cursor: pointer;
-            display: flex;
+            display: inline-flex;
             align-items: center;
             justify-content: center;
+            flex-shrink: 0;
+            transition: color 0.15s ease, border-color 0.15s ease;
+        }
+
+        .close-btn:hover {
+            color: var(--text-main);
+            border-color: var(--border-strong);
         }
 
                 /* Quick-Repeat Merchant Chips */
@@ -3479,7 +3487,9 @@
         <div class="sheet">
             <div class="sheet-header">
                 <div class="sheet-title" id="modalHeading">Log Expense</div>
-                <button class="close-btn" onclick="closeModal('expenseModal')">&times;</button>
+                    <button type="button" class="close-btn" aria-label="Close" onclick="closeModal('expenseModal')">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                </button>
             </div>
 
                         <form id="expenseForm" onsubmit="saveExpense(event)">
@@ -3649,7 +3659,9 @@
         <div class="sheet">
             <div class="sheet-header">
                 <div class="sheet-title">Expense Details</div>
-                <button class="close-btn" onclick="closeModal('expenseDetailModal')">&times;</button>
+                <button type="button" class="close-btn" aria-label="Close" onclick="closeModal('expenseDetailModal')">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                </button>
             </div>
 
             <div class="detail-hero">
@@ -3733,7 +3745,9 @@
                     <div class="sheet-title" id="viewerTitle">Receipt</div>
                     <div style="font-size:12px; color:var(--text-secondary);" id="viewerMeta"></div>
                 </div>
-                <button class="close-btn" onclick="closeModal('receiptViewerModal')">&times;</button>
+                <button type="button" class="close-btn" aria-label="Close" onclick="closeModal('receiptViewerModal')">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                </button>
             </div>
             <div id="viewerLoading" class="spinner" style="display:none; margin:36px auto;"></div>
             <img id="viewerImg" class="lightbox-img" alt="Saved Receipt">
@@ -6204,7 +6218,9 @@
                     <input type="number" class="split-amt-input" placeholder="0.00" step="0.01" min="0.01" inputmode="decimal"
                         value="${escapeAttr(row.amount)}"
                         oninput="updateSplitRow(${idx}, 'amount', this.value)">
-                    <button type="button" class="split-remove-btn" title="Remove split" onclick="removeSplitRow(${idx})">&times;</button>
+                    <button type="button" class="split-remove-btn" title="Remove split" aria-label="Remove split" onclick="removeSplitRow(${idx})">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                    </button>
                     <input type="text" class="split-note-input" placeholder="Optional item note for this split..."
                         value="${escapeAttr(row.note || '')}"
                         oninput="updateSplitRow(${idx}, 'note', this.value)">
