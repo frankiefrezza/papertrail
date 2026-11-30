@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="theme-color" id="metaThemeColor" content="#0c1017">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -110,11 +110,43 @@
         }
 
         * {
-            box-sizing: border-box;
-            margin: 0;
-            padding: 0;
-            -webkit-tap-highlight-color: transparent;
-        }
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+/* Block accidental double-tap zoom on controls while keeping pinch-zoom active */
+button,
+input,
+select,
+textarea,
+label,
+a,
+[role="button"],
+.btn,
+.nav-item,
+.expense-card,
+.cat-option {
+  touch-action: manipulation;
+}
+
+/* Prevent iOS Safari from auto-zooming the screen when focusing inputs smaller than 16px */
+@media screen and (max-width: 768px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]):not(.amount-input),
+  select,
+  .select-input,
+  textarea,
+  .split-row select,
+  .split-row input {
+    font-size: 16px;
+  }
+}
+
+/* Explicitly allow two-finger pinch-zoom and panning on the lightbox receipt image */
+#receiptViewerModal img {
+  touch-action: pan-x pan-y pinch-zoom;
+}
+
 
         body {
             background-color: var(--bg-app);
@@ -4253,10 +4285,36 @@
 
         initCategoryPicker();
 
-        // ==================== STORAGE KEY HELPERS ====================
-                function stateKeyFor(uid) { return `papertrail_v2_state_${uid}`; }
+                // ==================== STORAGE KEY HELPERS ====================
+        function stateKeyFor(uid) { return `papertrail_v2_state_${uid}`; }
         function receiptsKeyFor(uid) { return `papertrail_v2_receipts_${uid}`; }
         function avatarKeyFor(uid) { return `papertrail_v2_avatar_${uid}`; }
+
+        function getReceiptStorageId(item) {
+            if (!item) return '';
+            return item.receiptId || item.id || '';
+        }
+
+        function itemHasReceipt(item) {
+            if (!item) return false;
+            const rId = getReceiptStorageId(item);
+            return Boolean(item.hasReceipt || item.receipt || (rId && receiptCache[rId]));
+        }
+
+        function cleanupOrphanedReceipt(receiptId) {
+            if (!receiptId) return;
+            const stillReferenced = [
+                ...state.activeExpenses,
+                ...state.history.flatMap(arc => arc.items || [])
+            ].some(entry => (entry.hasReceipt || entry.receipt) && getReceiptStorageId(entry) === receiptId);
+
+            if (!stillReferenced) {
+                delete receiptCache[receiptId];
+                if (currentUser) {
+                    deleteDoc(doc(db, 'users', currentUser.uid, 'receipts', receiptId)).catch(() => {});
+                }
+            }
+        }
 
         // ==================== THEME MANAGEMENT ====================
         function applyTheme(theme) {
@@ -5038,7 +5096,7 @@
 
             const expenses = [...state.activeExpenses].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
             const total = expenses.reduce((sum, e) => sum + Number(e.amount), 0);
-            const receiptCount = expenses.filter(e => Boolean(e.hasReceipt || e.receipt || receiptCache[e.id])).length;
+            const receiptCount = expenses.filter(e => itemHasReceipt(e)).length;
 
             const start = state.activeCycleStart ? parseLocalDate(state.activeCycleStart) : new Date();
             const now = new Date();
@@ -5195,9 +5253,9 @@
                 return;
             }
 
-                        listEl.innerHTML = filtered.map(item => {
+                             listEl.innerHTML = filtered.map(item => {
                 const niceDate = parseLocalDate(item.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-                const hasImg = Boolean(item.hasReceipt || item.receipt || receiptCache[item.id]);
+                const hasImg = itemHasReceipt(item);
                 return `
                     <div class="expense-item" onclick="openExpenseDetail('${item.id}', 'active')">
                         <div class="exp-left">
@@ -5278,7 +5336,7 @@
                     const monthNode = yearNode.monthsMap.get(ym);
 
                     const amt = Number(item.amount || 0);
-                    const hasImg = Boolean(item.hasReceipt || item.receipt || receiptCache[item.id]);
+                    const hasImg = itemHasReceipt(item);
 
                     yearNode.total += amt;
                     yearNode.itemCount += 1;
@@ -5383,8 +5441,8 @@
                                 </div>
                                 ${catSummaryHtml}
                                 <div style="font-size:11px; color:var(--text-muted); text-transform:uppercase; font-weight:700; padding:6px 0 4px;">Receipts (${mGroup.label})</div>
-                                ${mGroup.items.map(item => {
-                                    const hasImg = Boolean(item.hasReceipt || item.receipt || receiptCache[item.id]);
+                                    ${mGroup.items.map(item => {
+                                    const hasImg = itemHasReceipt(item);
                                     const addedLabel = formatAddedShortLabel(item);
                                     return `
                                         <div class="history-mini-item" onclick="openExpenseDetail('${item.id}', '${item._arcId}')">
@@ -5444,24 +5502,34 @@
             }).join('');
         }
 
-        function toggleHistoryYear(year) {
-            if (expandedHistoryYears.has(year)) {
-                expandedHistoryYears.delete(year);
-            } else {
+                function toggleHistoryYear(year) {
+            const isOpen = !expandedHistoryYears.has(year);
+            if (isOpen) {
                 expandedHistoryYears.add(year);
+            } else {
+                expandedHistoryYears.delete(year);
             }
             const bodyEl = document.getElementById(`year-body-${year}`);
-            if (bodyEl) bodyEl.classList.toggle('open', expandedHistoryYears.has(year));
+            if (bodyEl) {
+                bodyEl.classList.toggle('open', isOpen);
+                const chev = bodyEl.previousElementSibling?.querySelector('.history-chevron');
+                if (chev) chev.innerText = isOpen ? 'Hide months ▴' : 'Tap to view months ▾';
+            }
         }
 
         function toggleHistoryMonth(ym) {
-            if (expandedHistoryMonths.has(ym)) {
-                expandedHistoryMonths.delete(ym);
-            } else {
+            const isOpen = !expandedHistoryMonths.has(ym);
+            if (isOpen) {
                 expandedHistoryMonths.add(ym);
+            } else {
+                expandedHistoryMonths.delete(ym);
             }
             const bodyEl = document.getElementById(`details-ym-${ym}`);
-            if (bodyEl) bodyEl.classList.toggle('open', expandedHistoryMonths.has(ym));
+            if (bodyEl) {
+                bodyEl.classList.toggle('open', isOpen);
+                const chev = bodyEl.previousElementSibling?.querySelector('.history-chevron');
+                if (chev) chev.innerText = isOpen ? 'Hide receipts ▴' : 'Tap for receipts ▾';
+            }
         }
 
         function toggleHistoryDetails(arcId) {
@@ -5539,18 +5607,13 @@
             if (!confirmed) return;
 
             const targetIds = new Set(mGroup.items.map(i => i.id));
-            mGroup.items.forEach(item => {
-                delete receiptCache[item.id];
-                if (currentUser) {
-                    deleteDoc(doc(db, 'users', currentUser.uid, 'receipts', item.id)).catch(() => {});
-                }
-            });
-
             state.history.forEach(arc => {
                 arc.items = (arc.items || []).filter(i => !targetIds.has(i.id));
                 arc.total = arc.items.reduce((sum, i) => sum + Number(i.amount || 0), 0);
             });
             state.history = state.history.filter(arc => (arc.items || []).length > 0);
+
+            mGroup.items.forEach(item => cleanupOrphanedReceipt(getReceiptStorageId(item)));
             expandedHistoryMonths.delete(ym);
 
             renderHistory();
@@ -5619,14 +5682,8 @@
 
             if (!confirmed) return;
 
-            items.forEach(item => {
-                delete receiptCache[item.id];
-                if (currentUser) {
-                    deleteDoc(doc(db, 'users', currentUser.uid, 'receipts', item.id)).catch(() => {});
-                }
-            });
-
             state.history = state.history.filter(h => h.id !== arcId);
+            items.forEach(item => cleanupOrphanedReceipt(getReceiptStorageId(item)));
             renderHistory();
             renderProfile();
             await syncStateToCloud();
@@ -5664,26 +5721,17 @@
 
             if (!confirmed) return;
 
-            arc.items = (arc.items || []).filter(i => i.id !== itemId);
-            delete receiptCache[itemId];
-            if (currentUser) {
-                deleteDoc(doc(db, 'users', currentUser.uid, 'receipts', itemId)).catch(() => {});
-            }
+                        arc.items = (arc.items || []).filter(i => i.id !== itemId);
+            cleanupOrphanedReceipt(getReceiptStorageId(target));
 
-            let cycleStillExists = false;
             if (arc.items.length === 0) {
                 state.history = state.history.filter(h => h.id !== arcId);
             } else {
                 arc.total = arc.items.reduce((sum, i) => sum + Number(i.amount || 0), 0);
-                cycleStillExists = true;
             }
 
             renderHistory();
             renderProfile();
-            if (cycleStillExists) {
-                const detailsEl = document.getElementById(`details-${arcId}`);
-                if (detailsEl) detailsEl.classList.add('open');
-            }
             await syncStateToCloud();
         }
 
@@ -5863,9 +5911,9 @@
             document.getElementById('profileCycleMode').innerText = isWeekly ? 'Weekly' : 'Monthly';
             document.getElementById('profileArchiveCount').innerText = state.history.length;
 
-            const activeReceipts = state.activeExpenses.filter(e => Boolean(e.hasReceipt || e.receipt || receiptCache[e.id])).length;
+            const activeReceipts = state.activeExpenses.filter(e => itemHasReceipt(e)).length;
             const archivedReceipts = state.history.reduce((sum, arc) => {
-                return sum + arc.items.filter(i => Boolean(i.hasReceipt || i.receipt || receiptCache[i.id])).length;
+                return sum + arc.items.filter(i => itemHasReceipt(i)).length;
             }, 0);
             document.getElementById('profileTotalReceipts').innerText = activeReceipts + archivedReceipts;
         }
@@ -6527,8 +6575,8 @@
 
                 document.getElementById('expNote').value = item.note || '';
 
-                if (item.hasReceipt || item.receipt || receiptCache[item.id]) {
-                    const dataUrl = await fetchReceiptDataUrl(item.id, item.receipt);
+                    if (itemHasReceipt(item)) {
+                    const dataUrl = await fetchReceiptDataUrl(getReceiptStorageId(item), item.receipt);
                     if (dataUrl) {
                         pendingReceiptDataUrl = dataUrl;
                         document.getElementById('receiptPreviewImg').src = dataUrl;
@@ -6675,29 +6723,31 @@
             const saveBtn = document.getElementById('saveExpenseBtn');
             if (saveBtn) saveBtn.disabled = true;
 
-                        try {
+                                   try {
                 const todayAddedStr = toLocalDateStr(new Date());
                 const isPastPeriodReceipt = Boolean(state.activeCycleStart && date < state.activeCycleStart);
 
-                // Handle Multi-Category Split Save
+                // Handle Multi-Category Split Save (upload receipt once under a shared receiptId)
                 if (isSplitMode && !editId) {
                     const baseTs = Date.now();
                     const hasReceipt = Boolean(pendingReceiptDataUrl);
+                    const sharedReceiptId = hasReceipt ? `rcp_${baseTs}` : '';
                     let routedBucket = null;
+
+                    if (hasReceipt) {
+                        receiptCache[sharedReceiptId] = pendingReceiptDataUrl;
+                        setDoc(doc(db, 'users', currentUser.uid, 'receipts', sharedReceiptId), {
+                            dataUrl: pendingReceiptDataUrl,
+                            updatedAt: baseTs
+                        }).catch(err => console.error('Split receipt upload failed:', err));
+                    }
 
                     validSplits.reverse().forEach((sp, idx) => {
                         const splitId = `exp_${baseTs}_${idx}`;
-                        if (hasReceipt) {
-                            receiptCache[splitId] = pendingReceiptDataUrl;
-                            setDoc(doc(db, 'users', currentUser.uid, 'receipts', splitId), {
-                                dataUrl: pendingReceiptDataUrl,
-                                updatedAt: baseTs
-                            }).catch(err => console.error('Split receipt upload failed:', err));
-                        }
-
                         const combinedNote = [sp.note, note].filter(Boolean).join(' • ') || `Split receipt (${formatMoney(amount)} total)`;
                         const entryObj = {
                             id: splitId,
+                            ...(sharedReceiptId ? { receiptId: sharedReceiptId } : {}),
                             amount: sp.amount,
                             title,
                             category: sp.category,
@@ -6733,16 +6783,38 @@
                 const expenseId = editId || ('exp_' + Date.now());
                 const hasReceipt = Boolean(pendingReceiptDataUrl);
 
+                // Resolve existing item (if editing) so shared split receiptIds are preserved safely
+                let existingEntry = null;
+                if (editId) {
+                    if (editSource === 'active') {
+                        existingEntry = state.activeExpenses.find(item => item.id === editId) || null;
+                    } else {
+                        const srcArc = state.history.find(h => h.id === editSource);
+                        if (srcArc && Array.isArray(srcArc.items)) {
+                            existingEntry = srcArc.items.find(item => item.id === editId) || null;
+                        }
+                    }
+                }
+
+                const previousReceiptId = getReceiptStorageId(existingEntry);
+                let resolvedReceiptId = previousReceiptId || expenseId;
+
                 if (hasReceipt) {
-                    receiptCache[expenseId] = pendingReceiptDataUrl;
-                    setDoc(doc(db, 'users', currentUser.uid, 'receipts', expenseId), {
+                    // If editing one line of a shared split and replacing its photo with a new image,
+                    // give this line its own receipt doc so sibling split lines keep the original receipt.
+                    if (existingEntry && existingEntry.receiptId && receiptCache[existingEntry.receiptId] && receiptCache[existingEntry.receiptId] !== pendingReceiptDataUrl) {
+                        resolvedReceiptId = expenseId;
+                    }
+                    receiptCache[resolvedReceiptId] = pendingReceiptDataUrl;
+                    setDoc(doc(db, 'users', currentUser.uid, 'receipts', resolvedReceiptId), {
                         dataUrl: pendingReceiptDataUrl,
                         updatedAt: Date.now()
                     }).catch(err => console.error('Receipt upload queued/failed:', err));
-                } else if (editId) {
-                    delete receiptCache[expenseId];
-                    deleteDoc(doc(db, 'users', currentUser.uid, 'receipts', expenseId)).catch(() => {});
                 }
+
+                                const receiptFieldUpdate = {
+                    receiptId: (hasReceipt && resolvedReceiptId !== expenseId) ? resolvedReceiptId : null
+                };
 
                 if (editId && editSource !== 'active') {
                     const arc = state.history.find(h => h.id === editSource);
@@ -6759,6 +6831,7 @@
 
                     const updatedEntry = {
                         ...(existingItem || { id: editId, createdAt: Date.now(), addedDate: todayAddedStr }),
+                        ...receiptFieldUpdate,
                         amount,
                         title,
                         category,
@@ -6767,14 +6840,17 @@
                         note,
                         hasReceipt
                     };
+                    if (!updatedEntry.receiptId) delete updatedEntry.receiptId;
 
                     if (!isPastPeriodReceipt) {
                         state.activeExpenses.unshift(updatedEntry);
+                        if (previousReceiptId && (!hasReceipt || previousReceiptId !== resolvedReceiptId)) cleanupOrphanedReceipt(previousReceiptId);
                         closeModal('expenseModal');
                         switchView('dashboard');
                         showRolloverBanner(`Moved updated receipt (${date}) to Active Trail.`);
                     } else {
                         const bucket = upsertExpenseIntoHistoryByReceiptDate(updatedEntry);
+                        if (previousReceiptId && (!hasReceipt || previousReceiptId !== resolvedReceiptId)) cleanupOrphanedReceipt(previousReceiptId);
                         expandedHistoryYears.add(bucket.year);
                         expandedHistoryMonths.add(bucket.ym);
                         closeModal('expenseModal');
@@ -6789,6 +6865,7 @@
                     if (idx !== -1) {
                         const updatedEntry = {
                             ...state.activeExpenses[idx],
+                            ...receiptFieldUpdate,
                             amount,
                             title,
                             category,
@@ -6797,10 +6874,12 @@
                             note,
                             hasReceipt
                         };
+                        if (!updatedEntry.receiptId) delete updatedEntry.receiptId;
 
                         if (isPastPeriodReceipt) {
                             state.activeExpenses.splice(idx, 1);
                             const bucket = upsertExpenseIntoHistoryByReceiptDate(updatedEntry);
+                            if (previousReceiptId && (!hasReceipt || previousReceiptId !== resolvedReceiptId)) cleanupOrphanedReceipt(previousReceiptId);
                             expandedHistoryYears.add(bucket.year);
                             expandedHistoryMonths.add(bucket.ym);
                             closeModal('expenseModal');
@@ -6810,6 +6889,7 @@
                             return;
                         } else {
                             state.activeExpenses[idx] = updatedEntry;
+                            if (previousReceiptId && (!hasReceipt || previousReceiptId !== resolvedReceiptId)) cleanupOrphanedReceipt(previousReceiptId);
                         }
                     }
                 } else {
@@ -6864,12 +6944,12 @@
                 title: 'Delete Expense',
                 subtitle: 'Permanent removal',
                 message: 'Delete this expense from your device and cloud vault? This action cannot be undone.',
-                summary: target ? {
+                    summary: target ? {
                     leftTop: target.title || 'Untitled Expense',
                     rightTop: formatMoney(target.amount),
                     rightTone: 'danger',
                     leftBottom: `${formattedDate} • ${target.category}`,
-                    rightBottom: (target.hasReceipt || target.receipt || receiptCache[id]) ? 'Has Receipt' : (target.payment || 'Active Trail')
+                    rightBottom: itemHasReceipt(target) ? 'Has Receipt' : (target.payment || 'Active Trail')
                 } : null,
                 confirmText: 'Delete',
                 cancelText: 'Cancel'
@@ -6878,10 +6958,7 @@
             if (!confirmed) return;
 
             state.activeExpenses = state.activeExpenses.filter(e => e.id !== id);
-            delete receiptCache[id];
-            if (currentUser) {
-                deleteDoc(doc(db, 'users', currentUser.uid, 'receipts', id)).catch(() => {});
-            }
+            cleanupOrphanedReceipt(getReceiptStorageId(target));
             renderDashboard();
             await syncStateToCloud();
         }
@@ -6991,7 +7068,7 @@
             const receiptImg = document.getElementById('detailReceiptImg');
             const receiptError = document.getElementById('detailReceiptError');
 
-            const hasImg = Boolean(item.hasReceipt || item.receipt || receiptCache[item.id]);
+            const hasImg = itemHasReceipt(item);
             if (hasImg) {
                 receiptBox.style.display = 'block';
                 receiptLoading.style.display = 'block';
@@ -7004,7 +7081,7 @@
             document.getElementById('expenseDetailModal').classList.add('open');
 
             if (hasImg) {
-                const dataUrl = await fetchReceiptDataUrl(item.id, item.receipt);
+                const dataUrl = await fetchReceiptDataUrl(getReceiptStorageId(item), item.receipt);
                 if (requestId !== currentDetailRequestId) return;
 
                 receiptLoading.style.display = 'none';
@@ -7037,7 +7114,7 @@
             spinEl.style.display = 'block';
             document.getElementById('receiptViewerModal').classList.add('open');
 
-            const dataUrl = await fetchReceiptDataUrl(itemId, item.receipt);
+            const dataUrl = await fetchReceiptDataUrl(getReceiptStorageId(item), item.receipt);
             spinEl.style.display = 'none';
 
             if (dataUrl) {
