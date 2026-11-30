@@ -940,6 +940,87 @@ a,
             flex-shrink: 0;
         }
 
+                /* --- Search & Compact Filter/Sort Row --- */
+        .trail-controls-row {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            margin-bottom: 12px;
+        }
+
+        .trail-controls-row .search-wrap {
+            margin-bottom: 0;
+            flex: 1;
+            min-width: 0;
+        }
+
+        .trail-pills-bar {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            overflow-x: auto;
+            scrollbar-width: none;
+            padding-bottom: 2px;
+        }
+
+        .trail-pills-bar::-webkit-scrollbar {
+            display: none;
+        }
+
+        .pill-group {
+            display: inline-flex;
+            align-items: center;
+            gap: 3px;
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 3px;
+            flex-shrink: 0;
+            box-shadow: var(--card-shadow);
+        }
+
+        .pill-group-label {
+            font-size: 10px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--text-muted);
+            padding: 0 6px;
+            user-select: none;
+        }
+
+        .filter-sort-pill {
+            background: transparent;
+            border: 1px solid transparent;
+            color: var(--text-secondary);
+            border-radius: 7px;
+            padding: 5px 9px;
+            font-size: 11.5px;
+            font-weight: 600;
+            font-family: inherit;
+            cursor: pointer;
+            white-space: nowrap;
+            transition: all 0.15s ease;
+        }
+
+        .filter-sort-pill:hover {
+            color: var(--text-main);
+            background: var(--bg-card-hover);
+        }
+
+        .filter-sort-pill.active {
+            background: var(--accent-soft);
+            border-color: var(--accent-border);
+            color: var(--mint);
+            font-weight: 700;
+        }
+
+        .filter-sort-pill.warn-pill.active {
+            background: rgba(217, 155, 56, 0.14);
+            border-color: rgba(217, 155, 56, 0.34);
+            color: var(--warning);
+        }
+
         /* --- Search Bar --- */
         .search-wrap {
             position: relative;
@@ -3395,11 +3476,29 @@ a,
                             <span style="font-size:11px; color:var(--text-muted);" id="cycleCountdown"></span>
                         </div>
 
-                                                <div class="search-wrap">
-                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                                <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 103.5 10.5a7.5 7.5 0 0013.15 6.15z"/>
-                            </svg>
-                            <input type="text" id="searchInput" class="search-input" placeholder="Search merchant, category, payment, or note..." oninput="renderDashboard()">
+                                                    <div class="trail-controls-row">
+                            <div class="search-wrap">
+                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 103.5 10.5a7.5 7.5 0 0013.15 6.15z"/>
+                                </svg>
+                                <input type="text" id="searchInput" class="search-input" placeholder="Search merchant, category, payment, or note..." oninput="renderDashboard()">
+                            </div>
+
+                            <div class="trail-pills-bar" aria-label="Sort and Receipt Filters">
+                                <div class="pill-group" role="group" aria-label="Sort expenses">
+                                    <span class="pill-group-label">Sort</span>
+                                    <button type="button" class="filter-sort-pill active" data-sort="newest" onclick="setDashboardSort('newest')">Newest</button>
+                                    <button type="button" class="filter-sort-pill" data-sort="highest" onclick="setDashboardSort('highest')">Highest $</button>
+                                    <button type="button" class="filter-sort-pill" data-sort="oldest" onclick="setDashboardSort('oldest')">Oldest</button>
+                                </div>
+
+                                <div class="pill-group" role="group" aria-label="Filter by receipt">
+                                    <span class="pill-group-label">Receipt</span>
+                                    <button type="button" class="filter-sort-pill active" data-receipt-filter="all" onclick="setReceiptFilter('all')">All</button>
+                                    <button type="button" class="filter-sort-pill warn-pill" data-receipt-filter="missing" onclick="setReceiptFilter('missing')">Missing Receipt</button>
+                                    <button type="button" class="filter-sort-pill" data-receipt-filter="has" onclick="setReceiptFilter('has')">Has Receipt</button>
+                                </div>
+                            </div>
                         </div>
 
                         <div class="active-filters-bar" id="activeFiltersBar">
@@ -4144,12 +4243,35 @@ a,
             { id: 'star', svg: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>' }
         ];
 
-        let activeCategoryFilter = 'ALL';
+                let activeCategoryFilter = 'ALL';
         let activeMerchantFilter = 'ALL';
+        let activeSortOrder = 'newest'; // 'newest' | 'highest' | 'oldest'
+        let activeReceiptFilter = 'all'; // 'all' | 'missing' | 'has'
         const expandedHistoryYears = new Set();
         const expandedHistoryMonths = new Set();
 
-                function setMerchantFilter(merchantKey) {
+        function syncDashboardPillUI() {
+            document.querySelectorAll('[data-sort]').forEach(btn => {
+                btn.classList.toggle('active', btn.dataset.sort === activeSortOrder);
+            });
+            document.querySelectorAll('[data-receipt-filter]').forEach(btn => {
+                btn.classList.toggle('active', btn.dataset.receiptFilter === activeReceiptFilter);
+            });
+        }
+
+        function setDashboardSort(sortMode) {
+            activeSortOrder = sortMode;
+            syncDashboardPillUI();
+            renderDashboard();
+        }
+
+        function setReceiptFilter(filterMode) {
+            activeReceiptFilter = (activeReceiptFilter === filterMode && filterMode !== 'all') ? 'all' : filterMode;
+            syncDashboardPillUI();
+            renderDashboard();
+        }
+
+        function setMerchantFilter(merchantKey) {
             activeMerchantFilter = (activeMerchantFilter === merchantKey) ? 'ALL' : merchantKey;
             renderDashboard();
         }
@@ -4157,6 +4279,8 @@ a,
         function clearAllDashboardFilters() {
             activeCategoryFilter = 'ALL';
             activeMerchantFilter = 'ALL';
+            activeReceiptFilter = 'all';
+            syncDashboardPillUI();
             const searchEl = document.getElementById('searchInput');
             if (searchEl) searchEl.value = '';
             renderDashboard();
@@ -5219,25 +5343,48 @@ a,
                 }
             }
 
-                        const searchInputEl = document.getElementById('searchInput');
+                        syncDashboardPillUI();
+
+            const searchInputEl = document.getElementById('searchInput');
             const rawQuery = (searchInputEl ? searchInputEl.value : '').trim();
             const query = rawQuery.toLowerCase();
 
-            const filtered = expenses.filter(e => {
-                const matchesCat = activeCategoryFilter === 'ALL' || e.category === activeCategoryFilter;
-                const matchesMerchant = activeMerchantFilter === 'ALL' || (e.title || 'Untitled').trim().toLowerCase() === activeMerchantFilter;
-                const matchesSearch = !query ||
-                    e.title.toLowerCase().includes(query) ||
-                    e.category.toLowerCase().includes(query) ||
-                    e.payment.toLowerCase().includes(query) ||
-                    (e.note && e.note.toLowerCase().includes(query));
-                return matchesCat && matchesMerchant && matchesSearch;
-            });
+            const filtered = expenses
+                .filter(e => {
+                    const hasImg = itemHasReceipt(e);
+                    const matchesReceipt =
+                        activeReceiptFilter === 'all' ||
+                        (activeReceiptFilter === 'missing' && !hasImg) ||
+                        (activeReceiptFilter === 'has' && hasImg);
+                    const matchesCat = activeCategoryFilter === 'ALL' || e.category === activeCategoryFilter;
+                    const matchesMerchant = activeMerchantFilter === 'ALL' || (e.title || 'Untitled').trim().toLowerCase() === activeMerchantFilter;
+                    const matchesSearch = !query ||
+                        e.title.toLowerCase().includes(query) ||
+                        e.category.toLowerCase().includes(query) ||
+                        e.payment.toLowerCase().includes(query) ||
+                        (e.note && e.note.toLowerCase().includes(query));
+                    return matchesReceipt && matchesCat && matchesMerchant && matchesSearch;
+                })
+                .sort((a, b) => {
+                    if (activeSortOrder === 'highest') {
+                        return (Number(b.amount || 0) - Number(a.amount || 0)) ||
+                            b.date.localeCompare(a.date) ||
+                            (b.createdAt || 0) - (a.createdAt || 0);
+                    }
+                    if (activeSortOrder === 'oldest') {
+                        return a.date.localeCompare(b.date) ||
+                            (a.createdAt || 0) - (b.createdAt || 0);
+                    }
+                    return b.date.localeCompare(a.date) ||
+                        (b.createdAt || 0) - (a.createdAt || 0);
+                });
 
             const filtersBar = document.getElementById('activeFiltersBar');
             const filtersText = document.getElementById('activeFiltersText');
             if (filtersBar && filtersText) {
                 const activeTags = [];
+                if (activeReceiptFilter === 'missing') activeTags.push('Missing Receipt');
+                if (activeReceiptFilter === 'has') activeTags.push('Has Receipt');
                 if (activeCategoryFilter !== 'ALL') activeTags.push(`Category: ${activeCategoryFilter}`);
                 if (activeMerchantFilter !== 'ALL') {
                     const matchedMerchant = merchantTotals.get(activeMerchantFilter);
@@ -7397,6 +7544,8 @@ a,
             switchView,
             dismissRolloverBanner,
             exportCSV,
+            setDashboardSort,
+            setReceiptFilter,
             setCategoryFilter,
             setMerchantFilter,
             clearAllDashboardFilters,
