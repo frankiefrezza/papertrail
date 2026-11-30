@@ -3478,13 +3478,19 @@ a,
                         </div>
                     </div>
 
-                    <div class="settings-card">
+                        <div class="settings-card">
                         <h3>Local Device Cache</h3>
+                        <p class="settings-desc" style="margin-bottom:8px;">
+                            Stores a copy of your expenses and receipt thumbnails on this device for fast offline access. This meter does not reset with your weekly or monthly cycle—if it fills up, older local thumbnails are automatically trimmed while full receipts stay safe in Firebase.
+                        </p>
                         <p class="settings-desc" id="storageText">Calculating local cache usage...</p>
                         <div class="storage-bar">
                             <div class="storage-fill" id="storageFill"></div>
                         </div>
-                        <div class="btn-row" style="margin-top:14px;">
+                        <div style="margin-top:12px; padding:10px 12px; border-radius:var(--radius-sm); background:rgba(224, 82, 104, 0.08); border:1px solid rgba(224, 82, 104, 0.28); font-size:12px; line-height:1.45; color:var(--danger-text);">
+                            <strong>Warning:</strong> Resetting permanently erases all active expenses, archived history, and receipt photos from <strong>both</strong> this device and your Firebase cloud vault.
+                        </div>
+                        <div class="btn-row" style="margin-top:12px;">
                             <button class="btn-secondary btn-danger" onclick="clearAllData()">Reset All Trail Data</button>
                         </div>
                     </div>
