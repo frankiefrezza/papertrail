@@ -3397,14 +3397,27 @@ a,
             </main>
 
                         <!-- ==================== VIEW 2: HISTORY ARCHIVE ==================== -->
-            <section id="view-history" class="view">
+                        <section id="view-history" class="view">
                 <div class="section-header" style="margin-top:4px;">
                     <span class="section-title">Archived Years</span>
                     <button class="text-action" onclick="exportCSV('all')">Export Full History</button>
                 </div>
-                <p style="font-size:12px; color:var(--text-secondary); margin-bottom:16px; line-height:1.5;">
-                    Receipts are organized by the year on the receipt. Tap a year to view its months, then tap any month to inspect its receipts.
+                <p style="font-size:12px; color:var(--text-secondary); margin-bottom:14px; line-height:1.5;">
+                    Receipts are organized by the year on the receipt. Search across all archived years or tap a year to inspect its months.
                 </p>
+
+                <div class="search-wrap">
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 103.5 10.5a7.5 7.5 0 0013.15 6.15z"/>
+                    </svg>
+                    <input type="text" id="historySearchInput" class="search-input" placeholder="Search all years by merchant, category, amount, payment, or note..." oninput="renderHistory()">
+                </div>
+
+                <div class="active-filters-bar" id="historyFiltersBar">
+                    <span class="active-filters-text" id="historyFiltersText">Filtered</span>
+                    <button type="button" class="text-action" style="flex-shrink:0;" onclick="clearHistorySearch()">Clear</button>
+                </div>
+
                 <div id="historyList" class="history-grid"></div>
             </section>
 
@@ -4666,6 +4679,7 @@ a,
                 state = createDefaultState();
                 receiptCache = {};
                 clearAllDashboardFilters();
+                clearHistorySearch();
                 morphSplashIntoLoginCard(isFirstLaunch);
                 return;
             }
@@ -5260,7 +5274,36 @@ a,
         }
 
                 // ==================== HISTORY RENDERING (YEAR -> MONTH -> RECEIPTS) ====================
-        function buildHistoryYearTree() {
+                function matchesHistoryQuery(item, rawQuery) {
+            if (!rawQuery) return true;
+            const q = rawQuery.toLowerCase();
+            const numericQ = q.replace(/[$,]/g, '').trim();
+
+            const title = (item.title || '').toLowerCase();
+            const category = (item.category || '').toLowerCase();
+            const payment = (item.payment || '').toLowerCase();
+            const note = (item.note || '').toLowerCase();
+            const date = (item.date || '').toLowerCase();
+            const amtFormatted = Number(item.amount || 0).toFixed(2);
+            const amtRaw = String(item.amount ?? '');
+
+            return (
+                title.includes(q) ||
+                category.includes(q) ||
+                payment.includes(q) ||
+                note.includes(q) ||
+                date.includes(q) ||
+                (numericQ.length > 0 && (amtFormatted.includes(numericQ) || amtRaw.includes(numericQ)))
+            );
+        }
+
+        function clearHistorySearch() {
+            const input = document.getElementById('historySearchInput');
+            if (input) input.value = '';
+            renderHistory();
+        }
+
+        function buildHistoryYearTree(rawQuery = '') {
             const yearMap = new Map();
 
             state.history.forEach(arc => {
@@ -5268,6 +5311,8 @@ a,
                 if (items.length === 0) return;
 
                 items.forEach(item => {
+                    if (!matchesHistoryQuery(item, rawQuery)) return;
+
                     const fallbackDate = arc.start || toLocalDateStr(new Date());
                     const itemDate = (item.date && /^\d{4}-\d{2}-\d{2}$/.test(item.date)) ? item.date : fallbackDate;
                     const year = itemDate.slice(0, 4);
@@ -5339,25 +5384,52 @@ a,
 
         function renderHistory() {
             const container = document.getElementById('historyList');
-            const yearGroups = buildHistoryYearTree();
+            const searchInput = document.getElementById('historySearchInput');
+            const rawQuery = (searchInput ? searchInput.value : '').trim();
+            const isSearching = rawQuery.length > 0;
+
+            const yearGroups = buildHistoryYearTree(rawQuery);
+            const hasAnyArchivedItems = state.history.some(arc => (arc.items || []).length > 0);
+
+            const filtersBar = document.getElementById('historyFiltersBar');
+            const filtersText = document.getElementById('historyFiltersText');
+            if (filtersBar && filtersText) {
+                if (isSearching) {
+                    const matchCount = yearGroups.reduce((sum, y) => sum + y.itemCount, 0);
+                    const matchTotal = yearGroups.reduce((sum, y) => sum + y.total, 0);
+                    filtersText.innerText = `Found ${matchCount} ${matchCount === 1 ? 'receipt' : 'receipts'} (${formatMoney(matchTotal)}) for "${rawQuery}"`;
+                    filtersBar.classList.add('show');
+                } else {
+                    filtersBar.classList.remove('show');
+                }
+            }
 
             if (yearGroups.length === 0) {
-                container.innerHTML = `
-                    <div class="empty-state">
-                        <div class="empty-state-icon">${UI_SVGS.archiveEmpty}</div>
-                        <h3>No Archived History Yet</h3>
-                        <p>Past-year receipts you log and completed cycles appear here grouped by year and month.</p>
-                    </div>
-                `;
+                container.innerHTML = isSearching && hasAnyArchivedItems
+                    ? `
+                        <div class="empty-state">
+                            <div class="empty-state-icon">${UI_SVGS.archiveEmpty}</div>
+                            <h3>No matching archived receipts</h3>
+                            <p>No archived entries matched "${escapeHtml(rawQuery)}". Try a different keyword or clear the search.</p>
+                            <button type="button" class="btn-secondary" style="margin-top:14px; min-width:auto; padding:9px 16px;" onclick="clearHistorySearch()">Clear Search</button>
+                        </div>
+                    `
+                    : `
+                        <div class="empty-state">
+                            <div class="empty-state-icon">${UI_SVGS.archiveEmpty}</div>
+                            <h3>No Archived History Yet</h3>
+                            <p>Past-year receipts you log and completed cycles appear here grouped by year and month.</p>
+                        </div>
+                    `;
                 return;
             }
 
             container.innerHTML = yearGroups.map(yGroup => {
-                const isYearOpen = expandedHistoryYears.has(yGroup.year);
+                const isYearOpen = isSearching || expandedHistoryYears.has(yGroup.year);
                 const monthCount = yGroup.months.length;
 
                 const monthsHtml = yGroup.months.map(mGroup => {
-                    const isMonthOpen = expandedHistoryMonths.has(mGroup.ym);
+                    const isMonthOpen = isSearching || expandedHistoryMonths.has(mGroup.ym);
                     const catTotals = {};
                     mGroup.items.forEach(i => {
                         const cat = i.category || 'Other';
@@ -5405,7 +5477,7 @@ a,
                                 </div>
                                 ${catSummaryHtml}
                                 <div style="font-size:11px; color:var(--text-muted); text-transform:uppercase; font-weight:700; padding:6px 0 4px;">Receipts (${mGroup.label})</div>
-                                    ${mGroup.items.map(item => {
+                                ${mGroup.items.map(item => {
                                     const hasImg = itemHasReceipt(item);
                                     const addedLabel = formatAddedShortLabel(item);
                                     return `
@@ -7254,6 +7326,8 @@ a,
             setMerchantFilter,
             clearAllDashboardFilters,
             renderDashboard,
+            renderHistory,
+            clearHistorySearch,
             toggleHistoryYear,
             toggleHistoryMonth,
             restoreArchivedMonth,
