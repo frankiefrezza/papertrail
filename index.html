@@ -123,10 +123,11 @@ textarea,
 label,
 a,
 [role="button"],
-.btn,
-.nav-item,
-.expense-card,
-.cat-option {
+.nav-tab,
+.sidebar-nav-item,
+.expense-item,
+.cat-chip,
+.cat-picker-item {
   touch-action: manipulation;
 }
 
@@ -1008,7 +1009,7 @@ a,
             gap: 10px;
         }
 
-        .expense-item {
+                .expense-item {
             display: flex;
             align-items: center;
             justify-content: space-between;
@@ -1018,11 +1019,8 @@ a,
             border-radius: var(--radius-md);
             padding: 13px 14px;
             box-shadow: var(--card-shadow);
-            transition: background 0.18s ease, border-color 0.18s ease;
-        }
-
-                .expense-item {
             cursor: pointer;
+            transition: background 0.18s ease, border-color 0.18s ease;
         }
 
         .expense-item:hover {
@@ -1386,19 +1384,11 @@ a,
             line-height: 1.5;
         }
 
-        /* --- History View --- */
+                /* --- History View --- */
         .history-grid {
             display: flex;
             flex-direction: column;
             gap: 12px;
-        }
-
-        .history-card {
-            background: var(--bg-card);
-            border: 1px solid var(--border);
-            border-radius: var(--radius-md);
-            overflow: hidden;
-            box-shadow: var(--card-shadow);
         }
 
         .history-summary {
@@ -1668,13 +1658,6 @@ a,
             color: var(--text-secondary);
             line-height: 1.5;
             margin-bottom: 14px;
-        }
-
-        .profile-hero {
-            display: flex;
-            align-items: center;
-            gap: 14px;
-            margin-bottom: 16px;
         }
 
         .profile-avatar {
@@ -1970,6 +1953,7 @@ a,
         /* Custom Icon Category Selector */
         .cat-select-trigger {
             width: 100%;
+            height: 42px;
             display: flex;
             align-items: center;
             justify-content: space-between;
@@ -2630,10 +2614,6 @@ a,
             min-width: 0;
         }
 
-        .cat-select-trigger {
-            height: 42px;
-        }
-
         input[type="date"].text-input {
             -webkit-appearance: none;
             appearance: none;
@@ -3022,8 +3002,7 @@ a,
             margin-bottom: 12px;
         }
 
-        .confirm-warn-icon,
-        .confirm-icon-badge {
+                .confirm-icon-badge {
             width: 40px;
             height: 40px;
             border-radius: 12px;
@@ -3929,44 +3908,7 @@ a,
     </div>
 
 
-    <!-- ==================== MODAL: DUPLICATE RECEIPT CONFIRMATION ==================== -->
-    <div class="confirm-backdrop" id="duplicateConfirmModal" onclick="if (event.target === this) resolveDuplicateConfirm(false)">
-        <div class="confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="dupModalTitle">
-            <div class="confirm-header">
-                <div class="confirm-warn-icon">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/>
-                        <line x1="12" y1="9" x2="12" y2="13"/>
-                        <line x1="12" y1="17" x2="12.01" y2="17"/>
-                    </svg>
-                </div>
-                <div>
-                    <div class="confirm-title" id="dupModalTitle">Possible Duplicate</div>
-                    <div style="font-size:11.5px; color:var(--warning); font-weight:600;">Matching amount &amp; date found</div>
-                </div>
-            </div>
-
-            <p class="confirm-sub">An expense with the same total and date is already logged in your trail. Do you want to save this entry anyway?</p>
-
-            <div class="dup-summary-card">
-                <div class="dup-top-row">
-                    <span class="dup-merchant" id="dupMerchant">Fuel Depot</span>
-                    <span class="dup-amount" id="dupAmount">$0.00</span>
-                </div>
-                <div class="dup-meta-row">
-                    <span id="dupDate">Jul 10, 2020</span>
-                    <span class="dup-location-pill" id="dupLocation">Active Trail</span>
-                </div>
-            </div>
-
-            <div class="confirm-actions">
-                <button type="button" class="btn-secondary" onclick="resolveDuplicateConfirm(false)">Cancel</button>
-                <button type="button" class="btn-submit" onclick="resolveDuplicateConfirm(true)">Save Anyway</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- ==================== MODAL: UNIFIED COHESIVE DIALOG (ALERTS & CONFIRMS) ==================== -->
+        <!-- ==================== MODAL: UNIFIED COHESIVE DIALOG (ALERTS & CONFIRMS) ==================== -->
 <div class="confirm-backdrop" id="appDialogModal" style="z-index: 120;" onclick="if (event.target === this) resolveAppDialog(false)">
         <div class="confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="appDialogTitle">
             <div class="confirm-header">
@@ -4177,7 +4119,6 @@ a,
         let activeScanAbortController = null;
         let isSplitMode = false;
         let splitRows = [];
-        let duplicateConfirmResolver = null;
         let appDialogResolver = null;
         let hasCompletedInitialSplash = false;
 
@@ -4252,12 +4193,10 @@ a,
             }
         }
 
-            document.addEventListener('keydown', (e) => {
+                    document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') {
                 if (document.getElementById('appDialogModal').classList.contains('open')) {
                     resolveAppDialog(false);
-                } else if (document.getElementById('duplicateConfirmModal').classList.contains('open')) {
-                    resolveDuplicateConfirm(false);
                 } else if (document.getElementById('receiptViewerModal').classList.contains('open')) {
                     closeModal('receiptViewerModal');
                 } else if (document.getElementById('expenseDetailModal').classList.contains('open')) {
@@ -5553,12 +5492,7 @@ a,
             }
         }
 
-        function toggleHistoryDetails(arcId) {
-            const el = document.getElementById(`details-${arcId}`);
-            if (el) el.classList.toggle('open');
-        }
-
-        async function restoreArchivedMonth(ym) {
+                async function restoreArchivedMonth(ym) {
             const yearGroups = buildHistoryYearTree();
             const yearNode = yearGroups.find(y => y.year === ym.slice(0, 4));
             const mGroup = yearNode ? yearNode.months.find(m => m.ym === ym) : null;
@@ -5637,75 +5571,7 @@ a,
             mGroup.items.forEach(item => cleanupOrphanedReceipt(getReceiptStorageId(item)));
             expandedHistoryMonths.delete(ym);
 
-            renderHistory();
-            renderProfile();
-            await syncStateToCloud();
-        }
-
-        async function restoreArchivedCycle(arcId) {
-            const arc = state.history.find(h => h.id === arcId);
-            if (!arc) return;
-
-            const items = arc.items || [];
-            const arcTotal = Number(arc.total) || items.reduce((sum, i) => sum + Number(i.amount || 0), 0);
-
-            const confirmed = await showAppDialog({
-                variant: 'info',
-                icon: 'archive',
-                title: 'Restore Cycle to Active',
-                subtitle: 'Undo archive',
-                message: 'Move all expenses from this archived period back into your Active Trail and remove this archive entry?',
-                summary: {
-                    leftTop: arc.label || 'Archived Cycle',
-                    rightTop: formatMoney(arcTotal),
-                    rightTone: 'mint',
-                    leftBottom: `${items.length} ${items.length === 1 ? 'expense' : 'expenses'}`,
-                    rightBottom: 'Active Trail'
-                },
-                confirmText: 'Restore to Active',
-                cancelText: 'Cancel'
-            });
-
-            if (!confirmed) return;
-
-            const existingIds = new Set(state.activeExpenses.map(e => e.id));
-            const restoredItems = items.filter(item => !existingIds.has(item.id));
-            state.activeExpenses = [...restoredItems, ...state.activeExpenses];
-            state.history = state.history.filter(h => h.id !== arcId);
-
-            await syncStateToCloud();
-            switchView('dashboard');
-            showRolloverBanner(`Restored ${items.length} ${items.length === 1 ? 'expense' : 'expenses'} (${formatMoney(arcTotal)}) back to Active Trail.`);
-        }
-
-        async function deleteArchivedCycle(arcId) {
-            const arc = state.history.find(h => h.id === arcId);
-            if (!arc) return;
-
-            const items = arc.items || [];
-            const arcTotal = Number(arc.total) || items.reduce((sum, i) => sum + Number(i.amount || 0), 0);
-
-            const confirmed = await showAppDialog({
-                variant: 'danger',
-                title: 'Delete Archived Cycle',
-                subtitle: 'Permanent removal',
-                message: 'Delete this entire archived cycle and all of its entries permanently?',
-                summary: {
-                    leftTop: arc.label || 'Archived Cycle',
-                    rightTop: formatMoney(arcTotal),
-                    rightTone: 'danger',
-                    leftBottom: `${items.length} ${items.length === 1 ? 'expense' : 'expenses'}`,
-                    rightBottom: 'History Archive'
-                },
-                confirmText: 'Delete Cycle',
-                cancelText: 'Cancel'
-            });
-
-            if (!confirmed) return;
-
-            state.history = state.history.filter(h => h.id !== arcId);
-            items.forEach(item => cleanupOrphanedReceipt(getReceiptStorageId(item)));
-            renderHistory();
+                        renderHistory();
             renderProfile();
             await syncStateToCloud();
         }
@@ -6635,36 +6501,6 @@ a,
             if (e.target.id === id) closeModal(id);
         }
 
-        function showDuplicateConfirmModal(duplicate) {
-            return new Promise((resolve) => {
-                duplicateConfirmResolver = resolve;
-
-                const formattedDate = duplicate.date
-                    ? parseLocalDate(duplicate.date).toLocaleDateString('en-US', {
-                          month: 'short',
-                          day: 'numeric',
-                          year: 'numeric'
-                      })
-                    : '';
-
-                document.getElementById('dupMerchant').innerText = duplicate.title || 'Untitled Expense';
-                document.getElementById('dupAmount').innerText = formatMoney(duplicate.amount);
-                document.getElementById('dupDate').innerText = formattedDate;
-                document.getElementById('dupLocation').innerText = duplicate._location || 'Active Trail';
-
-                document.getElementById('duplicateConfirmModal').classList.add('open');
-            });
-        }
-
-        function resolveDuplicateConfirm(choice) {
-            document.getElementById('duplicateConfirmModal').classList.remove('open');
-            if (duplicateConfirmResolver) {
-                const resolver = duplicateConfirmResolver;
-                duplicateConfirmResolver = null;
-                resolver(Boolean(choice));
-            }
-        }
-
         async function saveExpense(e) {
             e.preventDefault();
             if (!currentUser) return;
@@ -6740,8 +6576,29 @@ a,
                     return sameAmount && sameDate;
                 });
 
-                if (duplicate) {
-                    const saveAnyway = await showDuplicateConfirmModal(duplicate);
+                                if (duplicate) {
+                    const formattedDate = duplicate.date
+                        ? parseLocalDate(duplicate.date).toLocaleDateString('en-US', {
+                              month: 'short',
+                              day: 'numeric',
+                              year: 'numeric'
+                          })
+                        : '';
+
+                    const saveAnyway = await showAppDialog({
+                        variant: 'warn',
+                        title: 'Possible Duplicate',
+                        subtitle: 'Matching amount & date found',
+                        message: 'An expense with the same total and date is already logged in your trail. Do you want to save this entry anyway?',
+                        summary: {
+                            leftTop: duplicate.title || 'Untitled Expense',
+                            rightTop: formatMoney(duplicate.amount),
+                            leftBottom: formattedDate,
+                            rightBottom: duplicate._location || 'Active Trail'
+                        },
+                        confirmText: 'Save Anyway',
+                        cancelText: 'Cancel'
+                    });
                     if (!saveAnyway) return;
                 }
             }
@@ -7245,20 +7102,7 @@ a,
             return `"${s}"`;
         }
 
-        function downloadBackupJSON() {
-            const backup = { state, cachedReceipts: receiptCache, exportedAt: new Date().toISOString() };
-            const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `PaperTrail_Backup_${toLocalDateStr(new Date())}.json`;
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-            URL.revokeObjectURL(url);
-        }
-
-        function updateStorageMeter() {
+                function updateStorageMeter() {
             if (!currentUser) return;
             const rawState = localStorage.getItem(stateKeyFor(currentUser.uid)) || '';
             const rawReceipts = localStorage.getItem(receiptsKeyFor(currentUser.uid)) || '';
@@ -7396,9 +7240,8 @@ a,
                 .replace(/"/g, '&quot;');
         }
 
-        // Expose functions to global window for HTML inline handlers
+                // Expose functions to global window for HTML inline handlers
         Object.assign(window, {
-            resolveDuplicateConfirm,
             resolveAppDialog,
             switchView,
             dismissRolloverBanner,
@@ -7407,13 +7250,10 @@ a,
             setMerchantFilter,
             clearAllDashboardFilters,
             renderDashboard,
-            toggleHistoryDetails,
             toggleHistoryYear,
             toggleHistoryMonth,
             restoreArchivedMonth,
             deleteArchivedMonth,
-            restoreArchivedCycle,
-            deleteArchivedCycle,
             deleteArchivedExpense,
             updateCycleMode,
             updateWeekStart,
@@ -7426,7 +7266,6 @@ a,
             resetProfileAvatar,
             handleAvatarUpload,
             manualArchiveCurrent,
-            downloadBackupJSON,
             clearLocalPhotoCache,
             clearAllData,
             openExpenseModal,
