@@ -694,12 +694,53 @@ a,
             margin-bottom: 16px;
         }
 
-        .budget-meta {
+                .budget-meta {
             display: flex;
             justify-content: space-between;
+            align-items: center;
+            gap: 8px;
             font-size: 12px;
             color: var(--text-secondary);
             margin-bottom: 6px;
+        }
+
+        .budget-meta-right {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            flex-shrink: 0;
+        }
+
+        .pace-tag {
+            display: inline-flex;
+            align-items: center;
+            padding: 2px 7px;
+            border-radius: 999px;
+            font-size: 10.5px;
+            font-weight: 700;
+            letter-spacing: 0.01em;
+            white-space: nowrap;
+            background: var(--accent-soft);
+            border: 1px solid var(--accent-border);
+            color: var(--mint);
+        }
+
+        .pace-tag.under {
+            background: var(--icon-bg);
+            border-color: var(--icon-border);
+            color: var(--cyan);
+        }
+
+        .pace-tag.over {
+            background: rgba(217, 155, 56, 0.14);
+            border-color: rgba(217, 155, 56, 0.34);
+            color: var(--warning);
+        }
+
+        .pace-tag.hot {
+            background: rgba(224, 82, 104, 0.14);
+            border-color: rgba(224, 82, 104, 0.34);
+            color: var(--danger-text);
         }
 
         .budget-track {
@@ -3488,10 +3529,13 @@ a,
 
                             <div class="hero-amount" id="heroTotal">$0.00</div>
 
-                            <div class="budget-wrap" id="budgetWrap" style="display: none;">
+                                <div class="budget-wrap" id="budgetWrap" style="display: none;">
                                 <div class="budget-meta">
                                     <span id="budgetLabel">$0 / $0 target</span>
-                                    <span id="budgetRemaining">$0 left</span>
+                                    <span class="budget-meta-right">
+                                        <span id="budgetPaceTag" class="pace-tag" style="display:none;"></span>
+                                        <span id="budgetRemaining">$0 left</span>
+                                    </span>
                                 </div>
                                 <div class="budget-track">
                                     <div class="budget-fill" id="budgetFill"></div>
@@ -3595,8 +3639,7 @@ a,
                         <section id="view-history" class="view">
                 <div class="section-header" style="margin-top:4px;">
                     <span class="section-title">Archived Years</span>
-                    <button class="text-action" onclick="exportCSV('all')">Export Full History</button>
-                </div>
+                    </div>
                 <p style="font-size:12px; color:var(--text-secondary); margin-bottom:14px; line-height:1.5;">
                     Receipts are organized by the year on the receipt. Search across all archived years or tap a year to inspect its months.
                 </p>
@@ -5410,10 +5453,13 @@ a,
             const total = expenses.reduce((sum, e) => sum + Number(e.amount), 0);
             const receiptCount = expenses.filter(e => itemHasReceipt(e)).length;
 
-            const start = state.activeCycleStart ? parseLocalDate(state.activeCycleStart) : new Date();
+                        const start = state.activeCycleStart ? parseLocalDate(state.activeCycleStart) : new Date();
+            const end = state.activeCycleEnd ? parseLocalDate(state.activeCycleEnd) : start;
             const now = new Date();
             const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-            const elapsedDays = Math.max(1, Math.floor((today - start) / (1000 * 60 * 60 * 24)) + 1);
+            const totalDaysInCycle = Math.max(1, Math.round((end - start) / (1000 * 60 * 60 * 24)) + 1);
+            const rawElapsed = Math.floor((today - start) / (1000 * 60 * 60 * 24)) + 1;
+            const elapsedDays = Math.min(totalDaysInCycle, Math.max(1, rawElapsed));
             const dailyAvg = total / elapsedDays;
 
             document.getElementById('heroTotal').innerText = formatMoney(total);
@@ -5423,6 +5469,7 @@ a,
 
             const target = Number(state.settings.budgetTarget || 0);
             const budgetWrap = document.getElementById('budgetWrap');
+            const paceTagEl = document.getElementById('budgetPaceTag');
             if (target > 0) {
                 budgetWrap.style.display = 'block';
                 const pct = Math.min(100, (total / target) * 100);
@@ -5435,8 +5482,32 @@ a,
                 fill.classList.remove('warn', 'over');
                 if (total > target) fill.classList.add('over');
                 else if (pct >= 80) fill.classList.add('warn');
+
+                if (paceTagEl) {
+                    const expectedSpend = target * (elapsedDays / totalDaysInCycle);
+                    const paceDelta = total - expectedSpend;
+                    const tolerance = Math.max(1, target * 0.02);
+
+                    paceTagEl.style.display = 'inline-flex';
+                    paceTagEl.classList.remove('under', 'over', 'hot');
+                    paceTagEl.title = `Expected by day ${elapsedDays} of ${totalDaysInCycle}: ${formatMoney(expectedSpend)}`;
+
+                    if (Math.abs(paceDelta) <= tolerance) {
+                        paceTagEl.innerText = 'On track';
+                    } else if (paceDelta > 0) {
+                        paceTagEl.innerText = `${formatMoney(paceDelta)} over pace`;
+                        paceTagEl.classList.add(total > target || paceDelta > target * 0.15 ? 'hot' : 'over');
+                    } else {
+                        paceTagEl.innerText = `${formatMoney(Math.abs(paceDelta))} under pace`;
+                        paceTagEl.classList.add('under');
+                    }
+                }
             } else {
                 budgetWrap.style.display = 'none';
+                if (paceTagEl) {
+                    paceTagEl.style.display = 'none';
+                    paceTagEl.innerText = '';
+                }
             }
 
             const catTotals = {};
