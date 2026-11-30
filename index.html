@@ -954,28 +954,27 @@ a,
             min-width: 0;
         }
 
-        .trail-pills-bar {
-            display: flex;
-            align-items: center;
-            gap: 6px;
-            overflow-x: auto;
-            scrollbar-width: none;
-            padding-bottom: 2px;
+                .trail-pills-bar {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 8px;
         }
 
-        .trail-pills-bar::-webkit-scrollbar {
-            display: none;
+        @media (min-width: 640px) {
+            .trail-pills-bar {
+                grid-template-columns: 1fr 1fr;
+            }
         }
 
         .pill-group {
-            display: inline-flex;
+            display: flex;
             align-items: center;
             gap: 3px;
+            width: 100%;
             background: var(--bg-card);
             border: 1px solid var(--border);
-            border-radius: 10px;
+            border-radius: 11px;
             padding: 3px;
-            flex-shrink: 0;
             box-shadow: var(--card-shadow);
         }
 
@@ -985,16 +984,20 @@ a,
             text-transform: uppercase;
             letter-spacing: 0.05em;
             color: var(--text-muted);
-            padding: 0 6px;
+            padding: 0 8px 0 7px;
+            flex-shrink: 0;
             user-select: none;
         }
 
         .filter-sort-pill {
+            flex: 1;
+            min-width: 0;
+            text-align: center;
             background: transparent;
             border: 1px solid transparent;
             color: var(--text-secondary);
-            border-radius: 7px;
-            padding: 5px 9px;
+            border-radius: 8px;
+            padding: 6px 6px;
             font-size: 11.5px;
             font-weight: 600;
             font-family: inherit;
@@ -3484,7 +3487,7 @@ a,
                                 <input type="text" id="searchInput" class="search-input" placeholder="Search merchant, category, payment, or note..." oninput="renderDashboard()">
                             </div>
 
-                            <div class="trail-pills-bar" aria-label="Sort and Receipt Filters">
+                                                        <div class="trail-pills-bar" aria-label="Sort and Receipt Filters">
                                 <div class="pill-group" role="group" aria-label="Sort expenses">
                                     <span class="pill-group-label">Sort</span>
                                     <button type="button" class="filter-sort-pill active" data-sort="newest" onclick="setDashboardSort('newest')">Newest</button>
@@ -3495,8 +3498,8 @@ a,
                                 <div class="pill-group" role="group" aria-label="Filter by receipt">
                                     <span class="pill-group-label">Receipt</span>
                                     <button type="button" class="filter-sort-pill active" data-receipt-filter="all" onclick="setReceiptFilter('all')">All</button>
-                                    <button type="button" class="filter-sort-pill warn-pill" data-receipt-filter="missing" onclick="setReceiptFilter('missing')">Missing Receipt</button>
-                                    <button type="button" class="filter-sort-pill" data-receipt-filter="has" onclick="setReceiptFilter('has')">Has Receipt</button>
+                                    <button type="button" class="filter-sort-pill warn-pill" data-receipt-filter="missing" onclick="setReceiptFilter('missing')">Missing</button>
+                                    <button type="button" class="filter-sort-pill" data-receipt-filter="has" onclick="setReceiptFilter('has')">Attached</button>
                                 </div>
                             </div>
                         </div>
