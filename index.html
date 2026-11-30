@@ -1302,23 +1302,20 @@ a,
             font-weight: 700;
         }
 
-                .detail-actions {
+                 .detail-actions {
             display: grid;
-            grid-template-columns: repeat(3, 1fr);
-            gap: 8px;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
             margin-top: 6px;
         }
 
         .detail-actions .btn-secondary {
             margin-top: 0;
             min-width: 0;
-            padding: 11px 8px;
-            font-size: 12.5px;
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            gap: 6px;
-            white-space: nowrap;
+            gap: 7px;
         }
 
         .exp-left {
@@ -4005,20 +4002,13 @@ a,
                 </div>
             </div>
 
-                        <div class="detail-actions" id="detailActionBar">
-                <button type="button" class="btn-secondary" id="detailDuplicateBtn">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
-                        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-                    </svg>
-                    Duplicate
-                </button>
+                         <div class="detail-actions" id="detailActionBar">
                 <button type="button" class="btn-secondary" id="detailEditBtn">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/>
                         <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/>
                     </svg>
-                    Edit
+                    Edit Entry
                 </button>
                 <button type="button" class="btn-secondary btn-danger" id="detailDeleteBtn">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -4225,6 +4215,7 @@ a,
                 activeCycleStart: '',
                 activeCycleEnd: '',
                 activeExpenses: [],
+                subscriptions: [],
                 history: [],
                 updatedAt: 0
             };
@@ -4962,13 +4953,14 @@ a,
                 }))
             }));
 
-            const cloudPayload = {
+                const cloudPayload = {
                 settings: state.settings,
                 activeCycleKey: state.activeCycleKey,
                 activeCycleLabel: state.activeCycleLabel,
                 activeCycleStart: state.activeCycleStart,
                 activeCycleEnd: state.activeCycleEnd,
                 activeExpenses: cleanActive,
+                subscriptions: Array.isArray(state.subscriptions) ? state.subscriptions : [],
                 history: cleanHistory,
                 updatedAt: state.updatedAt
             };
@@ -5094,6 +5086,8 @@ a,
                 return false;
             }
 
+                        let changed = false;
+
             if (state.activeCycleKey !== currentCycle.key) {
                 if (state.activeExpenses.length > 0) {
                     const archivedTotal = state.activeExpenses.reduce((sum, item) => sum + Number(item.amount), 0);
@@ -5118,11 +5112,69 @@ a,
                 state.activeCycleLabel = currentCycle.label;
                 state.activeCycleStart = currentCycle.start;
                 state.activeCycleEnd = currentCycle.end;
+                changed = true;
+            }
+
+            if (applyMonthlySubscriptionsForNow(now)) {
+                changed = true;
+            }
+
+            if (changed) {
                 saveLocalDeviceCache();
                 if (shouldCloudSync) syncStateToCloud();
-                return true;
             }
-            return false;
+            return changed;
+        }
+
+        function applyMonthlySubscriptionsForNow(now = new Date()) {
+            const subs = Array.isArray(state.subscriptions) ? state.subscriptions : [];
+            if (subs.length === 0) return false;
+
+            const currentMonthInfo = getCycleInfoForDate(now, 'monthly', state.settings.weekStartsOn);
+            const currentYm = currentMonthInfo.key.slice(2); // "YYYY-MM"
+            const todayStr = toLocalDateStr(now);
+            const activeMonthInfo = getCycleInfoForDate(now, state.settings.cycleMode, state.settings.weekStartsOn);
+            let addedAny = false;
+
+            subs.forEach(rule => {
+                if (!rule || rule.active === false) return;
+                if (rule.lastAutoAddedYm === currentYm) return;
+
+                const safeDay = Math.min(28, Math.max(1, Number(rule.dayOfMonth) || 1));
+                const entryDate = `${currentYm}-${String(safeDay).padStart(2, '0')}`;
+                const entryId = `sub_${rule.id}_${currentYm}`;
+
+                const alreadyExists = [
+                    ...state.activeExpenses,
+                    ...state.history.flatMap(arc => arc.items || [])
+                ].some(item => item.id === entryId);
+
+                if (!alreadyExists) {
+                    const newEntry = {
+                        id: entryId,
+                        amount: Number(rule.amount || 0),
+                        title: rule.title || 'Subscription',
+                        category: 'Subscriptions',
+                        date: entryDate,
+                        addedDate: todayStr,
+                        payment: rule.payment || 'Apple Pay',
+                        note: rule.note || 'Monthly subscription',
+                        hasReceipt: false,
+                        createdAt: Date.now()
+                    };
+
+                    if (entryDate >= activeMonthInfo.start && entryDate <= activeMonthInfo.end) {
+                        state.activeExpenses.unshift(newEntry);
+                    } else {
+                        upsertExpenseIntoHistoryByReceiptDate(newEntry);
+                    }
+                    addedAny = true;
+                }
+
+                rule.lastAutoAddedYm = currentYm;
+            });
+
+            return addedAny;
         }
 
                 function showRolloverBanner(msg, showHistoryLink = false) {
@@ -7064,7 +7116,7 @@ a,
                         createdAt: Date.now()
                     };
 
-                    if (isPastPeriodReceipt) {
+                                        if (isPastPeriodReceipt) {
                         const bucket = upsertExpenseIntoHistoryByReceiptDate(newEntry);
                         expandedHistoryYears.add(bucket.year);
                         expandedHistoryMonths.add(bucket.ym);
@@ -7072,6 +7124,9 @@ a,
                         renderDashboard();
                         if (document.getElementById('view-history').classList.contains('active')) renderHistory();
                         showRolloverBanner(`Filed under History → ${bucket.year} → ${bucket.label}.`, true);
+                        if (category === 'Subscriptions') {
+                            await maybePromptMonthlySubscription({ amount, title, payment, note, date });
+                        }
                         await syncStateToCloud();
                         return;
                     } else {
@@ -7080,6 +7135,9 @@ a,
                 }
 
                 closeModal('expenseModal');
+                if (!editId && category === 'Subscriptions') {
+                    await maybePromptMonthlySubscription({ amount, title, payment, note, date });
+                }
                 switchView('dashboard');
                 await syncStateToCloud();
             } finally {
@@ -7203,13 +7261,9 @@ a,
                 noteBox.style.display = 'none';
             }
 
-                        // Bottom Action Bar (Active & Archived entries)
+            // Bottom Action Bar (Active & Archived entries)
             const actionBar = document.getElementById('detailActionBar');
             actionBar.style.display = 'grid';
-            document.getElementById('detailDuplicateBtn').onclick = () => {
-                closeModal('expenseDetailModal');
-                duplicateExpense(item);
-            };
             document.getElementById('detailEditBtn').onclick = () => {
                 closeModal('expenseDetailModal');
                 openExpenseModal(item.id, sourceId);
@@ -7257,44 +7311,55 @@ a,
             }
         }
 
-                function duplicateExpense(item) {
-            if (!item) return;
+                    async function maybePromptMonthlySubscription({ amount, title, payment, note, date }) {
+            state.subscriptions = Array.isArray(state.subscriptions) ? state.subscriptions : [];
+            const dayNum = date ? Math.min(28, Math.max(1, parseLocalDate(date).getDate())) : Math.min(28, Math.max(1, new Date().getDate()));
+            const entryYm = (date && /^\d{4}-\d{2}-\d{2}$/.test(date))
+                ? date.slice(0, 7)
+                : toLocalDateStr(new Date()).slice(0, 7);
+            const currentYm = toLocalDateStr(new Date()).slice(0, 7);
 
-            // Open a fresh "Log Expense" form (no editId, today's date, fresh receipt slot)
-            openExpenseModal(null, 'active');
-            document.getElementById('modalHeading').innerText = 'Duplicate Expense';
-            document.getElementById('saveExpenseBtn').innerText = 'Save & Sync to Trail';
+            const addMonthly = await showAppDialog({
+                variant: 'info',
+                icon: 'info',
+                title: 'Add Each Month?',
+                subtitle: 'Subscription Schedule',
+                message: 'Do you want this subscription automatically added to each monthly trail?',
+                summary: {
+                    leftTop: title,
+                    rightTop: `${formatMoney(amount)} / mo`,
+                    rightTone: 'mint',
+                    leftBottom: `Bills around day ${dayNum}`,
+                    rightBottom: payment
+                },
+                confirmText: 'Yes, Each Month',
+                cancelText: 'No, Just Once'
+            });
 
-            const amountEl = document.getElementById('expAmount');
-            const titleEl = document.getElementById('expTitle');
-            const dateEl = document.getElementById('expDate');
-            const noteEl = document.getElementById('expNote');
-            const paymentSelect = document.getElementById('expPayment');
+            if (!addMonthly) return;
 
-            amountEl.value = Number(item.amount || 0) > 0 ? Number(item.amount).toFixed(2) : '';
-            titleEl.value = item.title || '';
-            selectExpenseCategory(item.category || 'Groceries');
-            dateEl.value = toLocalDateStr(new Date());
-
-            const hasPreset = Array.from(paymentSelect.options).some(
-                opt => opt.value === item.payment && opt.value !== '__custom__'
+            const normalizedTitle = title.toLowerCase();
+            const existingIdx = state.subscriptions.findIndex(
+                r => (r.title || '').trim().toLowerCase() === normalizedTitle
             );
-            if (hasPreset) {
-                paymentSelect.value = item.payment;
-                handlePaymentChange(item.payment);
-            } else if (item.payment) {
-                paymentSelect.value = '__custom__';
-                handlePaymentChange('__custom__');
-                document.getElementById('expCustomPayment').value = item.payment;
+
+            const ruleData = {
+                id: existingIdx >= 0 ? state.subscriptions[existingIdx].id : 'subrule_' + Date.now(),
+                title,
+                amount: Number(amount),
+                category: 'Subscriptions',
+                payment,
+                note: note || '',
+                dayOfMonth: dayNum,
+                active: true,
+                lastAutoAddedYm: entryYm === currentYm ? currentYm : (existingIdx >= 0 ? state.subscriptions[existingIdx].lastAutoAddedYm : null)
+            };
+
+            if (existingIdx >= 0) {
+                state.subscriptions[existingIdx] = ruleData;
+            } else {
+                state.subscriptions.push(ruleData);
             }
-
-            noteEl.value = item.note || '';
-
-            highlightAutoFilledField(amountEl.closest('.amount-box'));
-            highlightAutoFilledField(titleEl);
-            highlightAutoFilledField(document.getElementById('catSelectTrigger'));
-            highlightAutoFilledField(dateEl);
-            highlightAutoFilledField(paymentSelect);
         }
 
         async function viewReceipt(itemId, sourceId) {
@@ -7628,7 +7693,6 @@ a,
             clearLocalPhotoCache,
             clearAllData,
             openExpenseModal,
-            duplicateExpense,
             applyQuickMerchant,
             toggleCategoryPicker,
             selectExpenseCategory,
