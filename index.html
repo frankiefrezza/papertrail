@@ -890,10 +890,59 @@ a,
             color: var(--mint);
         }
 
-        .cat-chip-name {
+                .cat-chip-name {
             font-size: 12px;
             font-weight: 600;
             color: var(--text-main);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            max-width: 150px;
+        }
+
+        .custom-cat-list {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 12px;
+        }
+
+        .custom-cat-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            background: var(--bg-input);
+            border: 1px solid var(--border-strong);
+            color: var(--text-main);
+            border-radius: 999px;
+            padding: 5px 10px;
+            font-size: 12px;
+            font-weight: 600;
+            max-width: 100%;
+        }
+
+        .custom-cat-badge-label {
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            max-width: 160px;
+        }
+
+        .custom-cat-remove-btn {
+            background: none;
+            border: none;
+            color: var(--text-muted);
+            font-size: 14px;
+            line-height: 1;
+            cursor: pointer;
+            padding: 0 2px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .custom-cat-remove-btn:hover {
+            color: var(--danger-text);
         }
 
         .cat-chip-pct {
@@ -1816,10 +1865,17 @@ a,
         }
 
         /* --- Settings & Profile Cards --- */
-        .cards-grid {
+                .cards-grid {
             display: flex;
             flex-direction: column;
             gap: 14px;
+        }
+
+        .settings-col {
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+            min-width: 0;
         }
 
         .settings-card {
@@ -2551,11 +2607,15 @@ a,
                 gap: 14px;
             }
 
-            .cards-grid {
+                        .cards-grid {
                 display: grid;
                 grid-template-columns: repeat(2, minmax(0, 1fr));
                 gap: 16px;
                 align-items: start;
+            }
+
+            .settings-col {
+                gap: 16px;
             }
         }
 
@@ -3659,75 +3719,90 @@ a,
                 <div id="historyList" class="history-grid"></div>
             </section>
 
-            <!-- ==================== VIEW 3: SETTINGS ==================== -->
+                        <!-- ==================== VIEW 3: SETTINGS ==================== -->
             <section id="view-settings" class="view">
                 <div class="cards-grid">
-                    <div class="settings-card">
-                        <h3>Appearance</h3>
-                        <p class="settings-desc">
-                            Switch between the dark slate theme and a clean white theme.
-                        </p>
-                        <div class="segmented">
-                            <button type="button" class="seg-btn" id="btnThemeDark" onclick="updateTheme('dark')">Dark Theme</button>
-                            <button type="button" class="seg-btn" id="btnThemeLight" onclick="updateTheme('light')">White Theme</button>
+                    <div class="settings-col">
+                        <div class="settings-card">
+                            <h3>Appearance</h3>
+                            <p class="settings-desc">
+                                Switch between the dark slate theme and a clean white theme.
+                            </p>
+                            <div class="segmented">
+                                <button type="button" class="seg-btn" id="btnThemeDark" onclick="updateTheme('dark')">Dark Theme</button>
+                                <button type="button" class="seg-btn" id="btnThemeLight" onclick="updateTheme('light')">White Theme</button>
+                            </div>
+                        </div>
+
+                        <div class="settings-card">
+                            <h3>Custom Categories</h3>
+                            <p class="settings-desc">
+                                Add recurring or niche category names. They appear in your category picker, splits, and filters using the Other icon.
+                            </p>
+                            <div class="inline-input-row">
+                                <input type="text" id="customCategoryInput" class="text-input" placeholder="e.g. Pet Care, Gym, Domain Renewals" maxlength="28" onkeydown="if (event.key === 'Enter') { event.preventDefault(); addCustomCategory(); }">
+                                <button type="button" class="btn-secondary" style="flex:none; min-width:74px; padding:0 16px; background:var(--bg-card);" onclick="addCustomCategory()">Add</button>
+                            </div>
+                            <div class="custom-cat-list" id="customCategoriesList"></div>
+                        </div>
+
+                        <div class="settings-card">
+                            <h3>Cycle Controls</h3>
+                            <p class="settings-desc">
+                                Close out your current week or month early into History, or download a spreadsheet of all your recorded expenses.
+                            </p>
+                            <div class="btn-row">
+                                <button class="btn-secondary" onclick="manualArchiveCurrent()">Archive Current Cycle Now</button>
+                                <button class="btn-secondary" onclick="exportCSV('all')">Export Spreadsheet (CSV)</button>
+                            </div>
                         </div>
                     </div>
 
-                    <div class="settings-card">
-                        <h3>Tracking Cycle</h3>
-                        <p class="settings-desc">
-                            Choose whether PaperTrail resets on a weekly or monthly schedule before automatically rolling completed expenses into History.
-                        </p>
-                        <div class="segmented">
-                            <button type="button" class="seg-btn" id="btnModeWeekly" onclick="updateCycleMode('weekly')">Weekly Reset</button>
-                            <button type="button" class="seg-btn" id="btnModeMonthly" onclick="updateCycleMode('monthly')">Monthly Reset</button>
+                    <div class="settings-col">
+                        <div class="settings-card">
+                            <h3>Tracking Cycle</h3>
+                            <p class="settings-desc">
+                                Choose whether PaperTrail resets on a weekly or monthly schedule before automatically rolling completed expenses into History.
+                            </p>
+                            <div class="segmented">
+                                <button type="button" class="seg-btn" id="btnModeWeekly" onclick="updateCycleMode('weekly')">Weekly Reset</button>
+                                <button type="button" class="seg-btn" id="btnModeMonthly" onclick="updateCycleMode('monthly')">Monthly Reset</button>
+                            </div>
+
+                            <div class="field-group" id="weekStartGroup" style="display:none;">
+                                <label class="field-label" for="weekStartSelect">Week Starts On</label>
+                                <select id="weekStartSelect" class="select-input" onchange="updateWeekStart(this.value)">
+                                    <option value="0">Sunday (Sun – Sat)</option>
+                                    <option value="1">Monday (Mon – Sun)</option>
+                                </select>
+                            </div>
+
+                            <div class="field-group">
+                                <label class="field-label" for="budgetInput">Cycle Spending Target (Optional, $)</label>
+                                <input type="number" id="budgetInput" class="text-input" placeholder="e.g. 1500 (leave blank to hide)" min="0" step="10" onchange="updateBudgetTarget(this.value)">
+                            </div>
                         </div>
 
-                        <div class="field-group" id="weekStartGroup" style="display:none;">
-                            <label class="field-label" for="weekStartSelect">Week Starts On</label>
-                            <select id="weekStartSelect" class="select-input" onchange="updateWeekStart(this.value)">
-                                <option value="0">Sunday (Sun – Sat)</option>
-                                <option value="1">Monday (Mon – Sun)</option>
-                            </select>
-                        </div>
-
-                        <div class="field-group">
-                            <label class="field-label" for="budgetInput">Cycle Spending Target (Optional, $)</label>
-                            <input type="number" id="budgetInput" class="text-input" placeholder="e.g. 1500 (leave blank to hide)" min="0" step="10" onchange="updateBudgetTarget(this.value)">
+                        <div class="settings-card">
+                            <h3>Local Device Cache</h3>
+                            <p class="settings-desc" style="margin-bottom:8px;">
+                                Stores a local copy of your expenses and receipt thumbnails on this device for fast offline access. This cache does not reset with your weekly or monthly cycle—if it fills up, older local thumbnails are automatically trimmed while full receipts remain safe in Firebase.
+                            </p>
+                            <p class="settings-desc" id="storageText">Calculating local cache usage...</p>
+                            <div class="storage-bar">
+                                <div class="storage-fill" id="storageFill"></div>
+                            </div>
+                            <div class="btn-row" style="margin-top:12px;">
+                                <button type="button" class="btn-secondary" onclick="clearLocalPhotoCache()">Clear Photo Cache</button>
+                            </div>
+                            <div style="margin-top:14px; padding:10px 12px; border-radius:var(--radius-sm); background:rgba(224, 82, 104, 0.08); border:1px solid rgba(224, 82, 104, 0.28); font-size:12px; line-height:1.45; color:var(--danger-text);">
+                                <strong>Warning:</strong> Resetting permanently erases all active expenses, archived history, and receipt photos from <strong>both</strong> this device and your Firebase cloud vault.
+                            </div>
+                            <div class="btn-row" style="margin-top:10px;">
+                                <button type="button" class="btn-secondary btn-danger" onclick="clearAllData()">Reset All Trail Data</button>
+                            </div>
                         </div>
                     </div>
-
-                    <div class="settings-card">
-                        <h3>Cycle Controls</h3>
-                        <p class="settings-desc">
-                            Close out your current week or month early into History, or download a spreadsheet of all your recorded expenses.
-                        </p>
-                        <div class="btn-row">
-                            <button class="btn-secondary" onclick="manualArchiveCurrent()">Archive Current Cycle Now</button>
-                            <button class="btn-secondary" onclick="exportCSV('all')">Export Spreadsheet (CSV)</button>
-                        </div>
-                    </div>
-
-                                            <div class="settings-card">
-                        <h3>Local Device Cache</h3>
-                        <p class="settings-desc" style="margin-bottom:8px;">
-                            Stores a local copy of your expenses and receipt thumbnails on this device for fast offline access. This cache does not reset with your weekly or monthly cycle—if it fills up, older local thumbnails are automatically trimmed while full receipts remain safe in Firebase.
-                        </p>
-                        <p class="settings-desc" id="storageText">Calculating local cache usage...</p>
-                        <div class="storage-bar">
-                            <div class="storage-fill" id="storageFill"></div>
-                        </div>
-                        <div class="btn-row" style="margin-top:12px;">
-                            <button type="button" class="btn-secondary" onclick="clearLocalPhotoCache()">Clear Photo Cache</button>
-                        </div>
-                        <div style="margin-top:14px; padding:10px 12px; border-radius:var(--radius-sm); background:rgba(224, 82, 104, 0.08); border:1px solid rgba(224, 82, 104, 0.28); font-size:12px; line-height:1.45; color:var(--danger-text);">
-                            <strong>Warning:</strong> Resetting permanently erases all active expenses, archived history, and receipt photos from <strong>both</strong> this device and your Firebase cloud vault.
-                        </div>
-                        <div class="btn-row" style="margin-top:10px;">
-                            <button type="button" class="btn-secondary btn-danger" onclick="clearAllData()">Reset All Trail Data</button>
-                        </div>
-                    </div>
-
                 </div>
             </section>
 
@@ -4317,6 +4392,34 @@ a,
             success: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>'
         };
 
+                function getCustomCategories() {
+            const list = state?.settings?.customCategories;
+            return Array.isArray(list) ? list.filter(Boolean) : [];
+        }
+
+        function getAllCategories() {
+            const builtInIds = new Set(CATEGORIES.map(c => c.id.toLowerCase()));
+            const seen = new Set();
+            const customItems = [];
+
+            getCustomCategories().forEach(raw => {
+                const name = String(raw || '').trim();
+                const key = name.toLowerCase();
+                if (!name || builtInIds.has(key) || seen.has(key)) return;
+                seen.add(key);
+                customItems.push({ id: name, label: name, isCustom: true });
+            });
+
+            return [...CATEGORIES, ...customItems];
+        }
+
+        function resolveCategoryName(cat) {
+            const target = String(cat || '').trim().toLowerCase();
+            if (!target) return 'Other';
+            const match = getAllCategories().find(c => c.id.toLowerCase() === target);
+            return match ? match.id : String(cat).trim();
+        }
+
         function getCategorySvg(cat, size = 18) {
             const inner = CATEGORY_SVG_PATHS[cat] || CATEGORY_SVG_PATHS['Other'];
             return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
@@ -4328,7 +4431,8 @@ a,
                     cycleMode: 'monthly',
                     weekStartsOn: 0,
                     budgetTarget: 0,
-                    theme: localStorage.getItem('papertrail_theme') || 'dark'
+                    theme: localStorage.getItem('papertrail_theme') || 'dark',
+                    customCategories: []
                 },
                 activeCycleKey: '',
                 activeCycleLabel: '',
@@ -4536,30 +4640,37 @@ a,
             }
         });
 
-        // ==================== CUSTOM CATEGORY PICKER INIT ====================
+                // ==================== CUSTOM CATEGORY PICKER INIT ====================
         function initCategoryPicker() {
             const grid = document.getElementById('catPickerGrid');
             if (!grid) return;
 
-            grid.innerHTML = CATEGORIES.map(cat => `
+            const currentSelected = document.getElementById('expCategory')?.value || 'Groceries';
+            const allCats = getAllCategories();
+
+            grid.innerHTML = allCats.map(cat => `
                 <button type="button" class="cat-picker-item" data-cat="${escapeAttr(cat.id)}" onclick="selectExpenseCategory('${escapeAttr(cat.id)}')">
                     ${getCategorySvg(cat.id, 15)}
                     <span>${escapeHtml(cat.label)}</span>
                 </button>
             `).join('');
 
-            selectExpenseCategory('Groceries');
+            selectExpenseCategory(currentSelected, true);
         }
 
         function toggleCategoryPicker() {
+            initCategoryPicker();
             const panel = document.getElementById('catPickerPanel');
             const trigger = document.getElementById('catSelectTrigger');
             const isOpen = panel.classList.toggle('open');
             trigger.classList.toggle('open', isOpen);
         }
 
-        function selectExpenseCategory(catId) {
-            const found = CATEGORIES.find(c => c.id === catId) || { id: catId, label: catId };
+        function selectExpenseCategory(catId, keepOpen = false) {
+            const resolved = resolveCategoryName(catId);
+            const found = getAllCategories().find(c => c.id.toLowerCase() === resolved.toLowerCase())
+                || { id: resolved, label: resolved };
+
             document.getElementById('expCategory').value = found.id;
             document.getElementById('catTriggerIcon').innerHTML = getCategorySvg(found.id, 16);
             document.getElementById('catTriggerLabel').innerText = found.label;
@@ -4568,8 +4679,98 @@ a,
                 btn.classList.toggle('selected', btn.dataset.cat === found.id);
             });
 
-            document.getElementById('catPickerPanel').classList.remove('open');
-            document.getElementById('catSelectTrigger').classList.remove('open');
+            if (!keepOpen) {
+                document.getElementById('catPickerPanel').classList.remove('open');
+                document.getElementById('catSelectTrigger').classList.remove('open');
+            }
+        }
+
+        function renderCustomCategoriesList() {
+            const listEl = document.getElementById('customCategoriesList');
+            if (!listEl) return;
+
+            const customList = getCustomCategories();
+            if (customList.length === 0) {
+                listEl.innerHTML = `<span style="font-size:12px; color:var(--text-muted);">No custom categories added yet.</span>`;
+                return;
+            }
+
+            listEl.innerHTML = customList.map(catName => `
+                <span class="custom-cat-badge">
+                    ${getCategorySvg('Other', 13)}
+                    <span class="custom-cat-badge-label" title="${escapeAttr(catName)}">${escapeHtml(catName)}</span>
+                    <button type="button" class="custom-cat-remove-btn" title="Remove ${escapeAttr(catName)}" aria-label="Remove ${escapeAttr(catName)}" onclick="removeCustomCategory('${escapeAttr(catName)}')">×</button>
+                </span>
+            `).join('');
+        }
+
+        async function addCustomCategory() {
+            const input = document.getElementById('customCategoryInput');
+            if (!input) return;
+
+            const trimmed = input.value.trim().replace(/\s+/g, ' ');
+            if (!trimmed) {
+                input.focus();
+                return;
+            }
+
+            const builtInMatch = CATEGORIES.find(c => c.id.toLowerCase() === trimmed.toLowerCase());
+            if (builtInMatch) {
+                await showAppDialog({
+                    variant: 'info',
+                    title: 'Built-In Category',
+                    subtitle: 'Already available',
+                    message: `"${builtInMatch.label}" is already one of PaperTrail's default categories.`,
+                    confirmText: 'Got It'
+                });
+                input.value = '';
+                return;
+            }
+
+            const existing = getCustomCategories();
+            const duplicate = existing.find(c => c.toLowerCase() === trimmed.toLowerCase());
+            if (duplicate) {
+                await showAppDialog({
+                    variant: 'info',
+                    title: 'Duplicate Category',
+                    subtitle: 'Already in list',
+                    message: `"${duplicate}" is already in your custom categories.`,
+                    confirmText: 'Got It'
+                });
+                input.value = '';
+                return;
+            }
+
+            state.settings.customCategories = [...existing, trimmed];
+            input.value = '';
+            initCategoryPicker();
+            renderCustomCategoriesList();
+            await syncStateToCloud();
+        }
+
+        async function removeCustomCategory(catName) {
+            const existing = getCustomCategories();
+            const target = existing.find(c => c.toLowerCase() === String(catName).toLowerCase());
+            if (!target) return;
+
+            const confirmed = await showAppDialog({
+                variant: 'warn',
+                title: 'Remove Custom Category',
+                subtitle: 'Existing expenses keep their label',
+                message: `Remove "${target}" from your category list? Past expenses tagged with "${target}" stay intact and will continue showing the Other icon.`,
+                confirmText: 'Remove',
+                cancelText: 'Cancel'
+            });
+
+            if (!confirmed) return;
+
+            state.settings.customCategories = existing.filter(c => c.toLowerCase() !== target.toLowerCase());
+            if (document.getElementById('expCategory')?.value.toLowerCase() === target.toLowerCase()) {
+                selectExpenseCategory('Other');
+            }
+            initCategoryPicker();
+            renderCustomCategoriesList();
+            await syncStateToCloud();
         }
 
         initCategoryPicker();
@@ -6127,7 +6328,7 @@ a,
         }
 
         // ==================== SETTINGS RENDERING & ACTIONS ====================
-        function renderSettings() {
+                function renderSettings() {
             const currentTheme = state.settings.theme || localStorage.getItem('papertrail_theme') || 'dark';
             applyTheme(currentTheme);
 
@@ -6137,6 +6338,8 @@ a,
             document.getElementById('weekStartGroup').style.display = isWeekly ? 'block' : 'none';
             document.getElementById('weekStartSelect').value = String(state.settings.weekStartsOn);
             document.getElementById('budgetInput').value = state.settings.budgetTarget > 0 ? state.settings.budgetTarget : '';
+            renderCustomCategoriesList();
+            initCategoryPicker();
             updateStorageMeter();
         }
 
@@ -6655,8 +6858,8 @@ a,
                     filledCount++;
                 }
 
-                if (result.category) {
-                    const matchedCat = CATEGORIES.find(
+                                if (result.category) {
+                    const matchedCat = getAllCategories().find(
                         c => c.id.toLowerCase() === String(result.category).trim().toLowerCase()
                     );
                     selectExpenseCategory(matchedCat ? matchedCat.id : 'Other');
@@ -6787,15 +6990,17 @@ a,
             if (field === 'amount') updateSplitSummary();
         }
 
-        function renderSplitRows() {
+                function renderSplitRows() {
             const listEl = document.getElementById('splitRowsList');
             if (!listEl) return;
+
+            const allCats = getAllCategories();
 
             listEl.innerHTML = splitRows.map((row, idx) => `
                 <div class="split-row">
                     <select onchange="updateSplitRow(${idx}, 'category', this.value)">
-                        ${CATEGORIES.map(c => `
-                            <option value="${escapeAttr(c.id)}" ${c.id === row.category ? 'selected' : ''}>
+                        ${allCats.map(c => `
+                            <option value="${escapeAttr(c.id)}" ${c.id.toLowerCase() === String(row.category || '').toLowerCase() ? 'selected' : ''}>
                                 ${escapeHtml(c.label)}
                             </option>
                         `).join('')}
@@ -7863,6 +8068,8 @@ a,
             updateCycleMode,
             updateWeekStart,
             updateBudgetTarget,
+            addCustomCategory,
+            removeCustomCategory,
             updateTheme,
             toggleThemeQuick,
             saveDisplayName,
