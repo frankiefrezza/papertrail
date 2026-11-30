@@ -3131,14 +3131,30 @@ a,
             font-size: 13.5px;
         }
 
-        /* Receipt Viewer Lightbox */
+                /* Receipt Viewer Lightbox */
         .lightbox-img {
             width: 100%;
-            max-height: 68vh;
+            max-height: 64vh;
             object-fit: contain;
             border-radius: var(--radius-sm);
             background: #080b10;
             border: 1px solid var(--border);
+        }
+
+        .lightbox-actions {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+            margin-top: 14px;
+        }
+
+        .lightbox-actions .btn-secondary {
+            margin-top: 0;
+            min-width: 0;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 7px;
         }
     </style>
 </head>
@@ -3915,8 +3931,28 @@ a,
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
                 </button>
             </div>
-            <div id="viewerLoading" class="spinner" style="display:none; margin:36px auto;"></div>
+                        <div id="viewerLoading" class="spinner" style="display:none; margin:36px auto;"></div>
             <img id="viewerImg" class="lightbox-img" alt="Saved Receipt">
+            <div class="lightbox-actions" id="viewerActions" style="display:none;">
+                <button type="button" class="btn-secondary" onclick="exportViewerReceipt('download')">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                        <polyline points="7 10 12 15 17 10"/>
+                        <line x1="12" y1="15" x2="12" y2="3"/>
+                    </svg>
+                    Save Image
+                </button>
+                <button type="button" class="btn-secondary" onclick="exportViewerReceipt('share')">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="18" cy="5" r="3"/>
+                        <circle cx="6" cy="12" r="3"/>
+                        <circle cx="18" cy="19" r="3"/>
+                        <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/>
+                        <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>
+                    </svg>
+                    Share
+                </button>
+            </div>
         </div>
     </div>
 
@@ -7067,12 +7103,17 @@ a,
             }
             if (!item) return;
 
-            document.getElementById('viewerTitle').innerText = item.title;
+                        document.getElementById('viewerTitle').innerText = item.title;
             document.getElementById('viewerMeta').innerText = `${formatMoney(item.amount)} • ${item.date} • ${item.category}`;
             const imgEl = document.getElementById('viewerImg');
             const spinEl = document.getElementById('viewerLoading');
+            const actionsEl = document.getElementById('viewerActions');
+
+            const safeMerchant = (item.title || 'Receipt').replace(/[^a-z0-9]+/gi, '_').replace(/^_|_$/g, '');
+            imgEl.dataset.filename = `PaperTrail_${safeMerchant}_${item.date || 'receipt'}.jpg`;
 
             imgEl.style.display = 'none';
+            if (actionsEl) actionsEl.style.display = 'none';
             spinEl.style.display = 'block';
             document.getElementById('receiptViewerModal').classList.add('open');
 
@@ -7082,6 +7123,7 @@ a,
             if (dataUrl) {
                 imgEl.src = dataUrl;
                 imgEl.style.display = 'block';
+                if (actionsEl) actionsEl.style.display = 'grid';
             } else {
                 closeModal('receiptViewerModal');
                 await showAppDialog({
@@ -7091,6 +7133,39 @@ a,
                     message: 'Receipt image could not be loaded. Check your connection if this photo was captured on another device.',
                     confirmText: 'Close'
                 });
+            }
+        }
+
+        async function exportViewerReceipt(mode = 'download') {
+            const imgEl = document.getElementById('viewerImg');
+            if (!imgEl || !imgEl.src) return;
+
+            const filename = imgEl.dataset.filename || `PaperTrail_Receipt_${toLocalDateStr(new Date())}.jpg`;
+
+            try {
+                const res = await fetch(imgEl.src);
+                const blob = await res.blob();
+                const file = new File([blob], filename, { type: blob.type || 'image/jpeg' });
+
+                if (mode === 'share' && navigator.canShare && navigator.canShare({ files: [file] })) {
+                    await navigator.share({
+                        files: [file],
+                        title: document.getElementById('viewerTitle')?.innerText || 'Receipt'
+                    });
+                    return;
+                }
+
+                const blobUrl = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = blobUrl;
+                a.download = filename;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+            } catch (err) {
+                if (err && err.name === 'AbortError') return;
+                console.error('Receipt export failed:', err);
             }
         }
 
@@ -7364,6 +7439,7 @@ a,
             deleteExpense,
             openExpenseDetail,
             viewReceipt,
+            exportViewerReceipt,
             switchAuthTab,
             handleEmailAuth,
             handleGoogleSignIn,
