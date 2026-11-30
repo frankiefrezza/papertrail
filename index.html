@@ -3584,7 +3584,7 @@ a,
                             </div>
                         </div>
 
-                        <div class="settings-card">
+                                                <div class="settings-card">
                             <h3>Account Session</h3>
                             <p class="settings-desc">
                                 Sign out of PaperTrail on this browser. Your data remains safely stored in your cloud vault.
@@ -3596,6 +3596,10 @@ a,
                     </div>
                 </div>
             </section>
+
+            <footer style="margin-top: 28px; padding-top: 14px; border-top: 1px solid var(--border); text-align: center; font-size: 11px; color: var(--text-muted); font-family: 'JetBrains Mono', monospace; letter-spacing: 0.03em;">
+                PaperTrail v1.0.0
+            </footer>
         </div>
     </div>
 
@@ -4157,6 +4161,7 @@ a,
             renderDashboard();
         }
         let pendingReceiptDataUrl = null;
+        let receiptExplicitlyRemoved = false;
         let authFormMode = 'signin';
         let activeCameraStream = null;
         let activeScanAbortController = null;
@@ -4237,12 +4242,18 @@ a,
             }
         }
 
-        document.addEventListener('keydown', (e) => {
+            document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') {
                 if (document.getElementById('appDialogModal').classList.contains('open')) {
                     resolveAppDialog(false);
                 } else if (document.getElementById('duplicateConfirmModal').classList.contains('open')) {
                     resolveDuplicateConfirm(false);
+                } else if (document.getElementById('receiptViewerModal').classList.contains('open')) {
+                    closeModal('receiptViewerModal');
+                } else if (document.getElementById('expenseDetailModal').classList.contains('open')) {
+                    closeModal('expenseDetailModal');
+                } else if (document.getElementById('expenseModal').classList.contains('open')) {
+                    closeModal('expenseModal');
                 }
             }
         });
@@ -5886,6 +5897,8 @@ a,
             } else if (selectedPresetId) {
                 const preset = AVATAR_PRESETS.find(p => p.id === selectedPresetId) || AVATAR_PRESETS[0];
                 avatarEl.innerHTML = `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${preset.svg}</svg>`;
+            } else if (userAvatarData === 'initials') {
+                avatarEl.innerText = getInitials(displayName, currentUser.email);
             } else if (currentUser.photoURL) {
                 avatarEl.innerHTML = `<img src="${escapeAttr(currentUser.photoURL)}" alt="Profile Avatar">`;
             } else {
@@ -5963,7 +5976,7 @@ a,
         }
 
         function resetProfileAvatar() {
-            persistProfileAvatar('');
+            persistProfileAvatar('initials');
             toggleAvatarPicker(false);
         }
 
@@ -6189,8 +6202,9 @@ a,
             reader.readAsDataURL(file);
         }
 
-        function applyReceiptPreviewAndScan(dataUrl) {
+            function applyReceiptPreviewAndScan(dataUrl) {
             pendingReceiptDataUrl = dataUrl;
+            receiptExplicitlyRemoved = false;
             document.getElementById('receiptPreviewImg').src = dataUrl;
             document.getElementById('receiptPreviewWrap').classList.add('has-img');
             scanReceiptWithAI(dataUrl);
@@ -6316,7 +6330,7 @@ a,
             }
         }
 
-                function clearReceiptImage() {
+            function clearReceiptImage() {
             if (activeScanAbortController) {
                 activeScanAbortController.abort();
                 activeScanAbortController = null;
@@ -6324,6 +6338,7 @@ a,
             pendingScanQueued = false;
             stopCameraStream();
             pendingReceiptDataUrl = null;
+            receiptExplicitlyRemoved = true;
             document.getElementById('cameraInput').value = '';
             document.getElementById('galleryInput').value = '';
             document.getElementById('receiptPreviewImg').src = '';
@@ -6533,10 +6548,11 @@ a,
             if (!amountEl.value) amountEl.focus();
         }
 
-                async function openExpenseModal(editId = null, sourceId = 'active') {
+            async function openExpenseModal(editId = null, sourceId = 'active') {
             const form = document.getElementById('expenseForm');
             form.reset();
             clearReceiptImage();
+            receiptExplicitlyRemoved = false;
             handlePaymentChange('Apple Pay');
             toggleSplitMode(false);
             document.getElementById('splitToggleRow').style.display = editId ? 'none' : 'flex';
@@ -6781,7 +6797,6 @@ a,
                 }
 
                 const expenseId = editId || ('exp_' + Date.now());
-                const hasReceipt = Boolean(pendingReceiptDataUrl);
 
                 // Resolve existing item (if editing) so shared split receiptIds are preserved safely
                 let existingEntry = null;
@@ -6796,10 +6811,14 @@ a,
                     }
                 }
 
+                const hadExistingReceipt = Boolean(existingEntry && itemHasReceipt(existingEntry));
+                const keptUnloadedReceipt = Boolean(editId && hadExistingReceipt && !pendingReceiptDataUrl && !receiptExplicitlyRemoved);
+                const hasReceipt = Boolean(pendingReceiptDataUrl) || keptUnloadedReceipt;
+
                 const previousReceiptId = getReceiptStorageId(existingEntry);
                 let resolvedReceiptId = previousReceiptId || expenseId;
 
-                if (hasReceipt) {
+                if (pendingReceiptDataUrl) {
                     // If editing one line of a shared split and replacing its photo with a new image,
                     // give this line its own receipt doc so sibling split lines keep the original receipt.
                     if (existingEntry && existingEntry.receiptId && receiptCache[existingEntry.receiptId] && receiptCache[existingEntry.receiptId] !== pendingReceiptDataUrl) {
@@ -6812,7 +6831,7 @@ a,
                     }).catch(err => console.error('Receipt upload queued/failed:', err));
                 }
 
-                                const receiptFieldUpdate = {
+                const receiptFieldUpdate = {
                     receiptId: (hasReceipt && resolvedReceiptId !== expenseId) ? resolvedReceiptId : null
                 };
 
@@ -7272,10 +7291,22 @@ a,
 
             if (!confirmed) return;
 
+            const receiptIdsToDelete = new Set([
+                ...Object.keys(receiptCache),
+                ...state.activeExpenses
+                    .filter(item => item.hasReceipt || item.receipt || item.receiptId)
+                    .map(item => getReceiptStorageId(item)),
+                ...state.history
+                    .flatMap(arc => arc.items || [])
+                    .filter(item => item.hasReceipt || item.receipt || item.receiptId)
+                    .map(item => getReceiptStorageId(item))
+            ].filter(Boolean));
+
             const preservedTheme = state.settings.theme;
             state = createDefaultState();
             state.settings.theme = preservedTheme;
             receiptCache = {};
+            receiptIdsToDelete.forEach(id => cleanupOrphanedReceipt(id));
             checkAndRolloverCycle(false);
             saveLocalDeviceCache();
             await syncStateToCloud();
