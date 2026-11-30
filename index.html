@@ -4637,12 +4637,16 @@ a,
         }
 
         async function signOutCloudAccount() {
-            if (unsubscribeState) {
-                unsubscribeState();
-                unsubscribeState = null;
-            }
-            await signOut(auth);
-        }
+  if (unsubscribeState) {
+    unsubscribeState();
+    unsubscribeState = null;
+  }
+  await signOut(auth);
+
+  const passInput = document.getElementById('authPassInput');
+  if (passInput) passInput.value = '';
+  switchAuthTab('signin'); // Use your app's exact function name for switching auth tabs
+}
 
         onAuthStateChanged(auth, async (user) => {
             if (unsubscribeState) {
