@@ -189,6 +189,114 @@ a,
             animation: aiHighlight 1.4s ease-out;
         }
 
+                /* ==================== PIN LOCK OVERLAY ==================== */
+        .pin-lock-overlay {
+            position: fixed;
+            inset: 0;
+            z-index: 95;
+            background-color: var(--bg-auth-overlay);
+            background-image:
+                radial-gradient(circle at 20% 12%, rgba(58, 161, 130, 0.09), transparent 44%),
+                radial-gradient(circle at 82% 85%, rgba(91, 150, 184, 0.09), transparent 46%);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            padding: calc(20px + var(--safe-top)) 18px calc(20px + var(--safe-bottom));
+        }
+
+        .pin-lock-overlay.open {
+            display: flex;
+            animation: fadeSlideIn 0.22s ease;
+        }
+
+        .pin-dots-row {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 12px;
+            margin: 18px 0 10px;
+            min-height: 22px;
+        }
+
+        .pin-dot {
+            width: 14px;
+            height: 14px;
+            border-radius: 50%;
+            border: 2px solid var(--border-strong);
+            background: transparent;
+            transition: all 0.14s ease;
+        }
+
+        .pin-dot.filled {
+            background: var(--mint);
+            border-color: var(--mint);
+            transform: scale(1.12);
+            box-shadow: 0 0 10px rgba(58, 161, 130, 0.4);
+        }
+
+        .pin-dot.error {
+            background: var(--danger);
+            border-color: var(--danger);
+        }
+
+        .pin-keypad {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 10px;
+            max-width: 270px;
+            margin: 14px auto 0;
+        }
+
+        .pin-key {
+            height: 54px;
+            border-radius: 14px;
+            background: var(--bg-input);
+            border: 1px solid var(--border-strong);
+            color: var(--text-main);
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 20px;
+            font-weight: 700;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: transform 0.1s ease, background 0.15s ease, border-color 0.15s ease;
+        }
+
+        .pin-key:hover {
+            background: var(--bg-card-hover);
+            border-color: var(--mint);
+        }
+
+        .pin-key:active {
+            transform: scale(0.94);
+        }
+
+        .pin-key.action-key {
+            font-family: 'Inter', sans-serif;
+            font-size: 13px;
+            font-weight: 700;
+            color: var(--text-secondary);
+        }
+
+        .pin-key.submit-key {
+            background: var(--brand-gradient);
+            border-color: transparent;
+            color: #ffffff;
+            font-family: 'Inter', sans-serif;
+            font-size: 13px;
+        }
+
+        @keyframes pinShake {
+            0%, 100% { transform: translateX(0); }
+            20%, 60% { transform: translateX(-8px); }
+            40%, 80% { transform: translateX(8px); }
+        }
+
+        .pin-shake {
+            animation: pinShake 0.34s ease;
+        }
+
         /* ==================== SPLASH & MORPH INTO LOGIN OVERLAY ==================== */
         .auth-overlay {
             position: fixed;
@@ -3404,6 +3512,39 @@ a,
 </head>
 <body class="locked">
 
+        <!-- ==================== PIN LOCK OVERLAY ==================== -->
+    <div id="pinLockOverlay" class="pin-lock-overlay" role="dialog" aria-modal="true" aria-labelledby="pinLockTitle">
+        <div class="auth-card" id="pinLockCard" style="max-width: 370px;">
+            <div class="auth-card-logo-slot landed" style="margin-bottom: 10px;">
+                <img src="appicon.png" alt="PaperTrail">
+            </div>
+            <h2 class="auth-title" id="pinLockTitle" style="font-size: 21px;">Vault <span>Locked</span></h2>
+            <p class="auth-sub" id="pinLockSub" style="margin-bottom: 6px;">Enter your 4–6 digit PIN to unlock PaperTrail.</p>
+
+            <div class="pin-dots-row" id="pinDotsRow"></div>
+            <div class="auth-status" id="pinLockError" style="margin-bottom: 4px;"></div>
+
+            <div class="pin-keypad">
+                <button type="button" class="pin-key" onclick="handlePinKey('1')">1</button>
+                <button type="button" class="pin-key" onclick="handlePinKey('2')">2</button>
+                <button type="button" class="pin-key" onclick="handlePinKey('3')">3</button>
+                <button type="button" class="pin-key" onclick="handlePinKey('4')">4</button>
+                <button type="button" class="pin-key" onclick="handlePinKey('5')">5</button>
+                <button type="button" class="pin-key" onclick="handlePinKey('6')">6</button>
+                <button type="button" class="pin-key" onclick="handlePinKey('7')">7</button>
+                <button type="button" class="pin-key" onclick="handlePinKey('8')">8</button>
+                <button type="button" class="pin-key" onclick="handlePinKey('9')">9</button>
+                <button type="button" class="pin-key action-key" onclick="handlePinBackspace()">⌫</button>
+                <button type="button" class="pin-key" onclick="handlePinKey('0')">0</button>
+                <button type="button" class="pin-key submit-key" onclick="submitPinEntry()">Unlock</button>
+            </div>
+
+            <div class="auth-footer-link" style="margin-top: 16px;">
+                <button type="button" onclick="handleForgotPinSignOut()">Forgot PIN? Sign out</button>
+            </div>
+        </div>
+    </div>
+
     <!-- ==================== SPLASH + LOGIN MORPH OVERLAY ==================== -->
     <div id="authOverlay" class="auth-overlay">
         <!-- Initial Pop-In Splash Logo -->
@@ -3723,6 +3864,26 @@ a,
             <section id="view-settings" class="view">
                 <div class="cards-grid">
                     <div class="settings-col">
+                                                <div class="settings-card">
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:4px;">
+                                <h3 style="margin-bottom:0;">App PIN Lock</h3>
+                                <span class="cycle-tag" id="pinStatusBadge">Off</span>
+                            </div>
+                            <p class="settings-desc">
+                                Require a custom 4–6 digit PIN every time you open PaperTrail so your spending isn't visible in plain sight.
+                            </p>
+
+                            <div class="inline-input-row">
+                                <input type="password" id="settingsPinInput" class="text-input" placeholder="Enter 4–6 digit PIN" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off">
+                                <button type="button" class="btn-secondary" style="flex:none; min-width:86px; padding:0 14px; background:var(--bg-card);" onclick="saveCustomPin()">Save PIN</button>
+                            </div>
+
+                            <div class="btn-row" id="pinManageRow" style="display:none; margin-top:10px;">
+                                <button type="button" class="btn-secondary" onclick="lockAppNow()">Lock App Now</button>
+                                <button type="button" class="btn-secondary btn-danger" onclick="removeCustomPin()">Remove PIN</button>
+                            </div>
+                        </div>
+
                         <div class="settings-card">
                             <h3>Appearance</h3>
                             <p class="settings-desc">
@@ -4452,7 +4613,8 @@ a,
                     theme: localStorage.getItem('papertrail_theme') || 'dark',
                     customCategories: [],
                     bwScan: true,
-                    localOnlyReceipts: false
+                    localOnlyReceipts: false,
+                    securityPin: ''
                 },
                 activeCycleKey: '',
                 activeCycleLabel: '',
@@ -5394,12 +5556,15 @@ a,
                 userDisplayName = user.displayName || (user.email ? user.email.split('@')[0] : 'PaperTrail User');
             }
 
-            loadLocalDeviceCache(user.uid);
+                        loadLocalDeviceCache(user.uid);
             applyTheme(state.settings.theme || localStorage.getItem('papertrail_theme') || 'dark');
             renderDashboard();
             renderProfile();
 
             unlockAppUI(true);
+            if (state.settings.securityPin) {
+                openPinLockScreen();
+            }
             startRealtimeCloudSync(user.uid);
             flushPendingReceiptUploads();
 
@@ -5560,8 +5725,11 @@ a,
                         ...cloudData,
                         settings: { ...state.settings, ...(cloudData.settings || {}) }
                     };
-                    if (state.settings.theme) {
+                                        if (state.settings.theme) {
                         applyTheme(state.settings.theme);
+                    }
+                    if (!state.settings.securityPin) {
+                        closePinLockScreen();
                     }
                     const rolled = checkAndRolloverCycle(false);
                     saveLocalDeviceCache();
@@ -6542,10 +6710,187 @@ a,
             await syncStateToCloud();
         }
 
+                // ==================== CUSTOM APP PIN LOCK ====================
+        let enteredPinBuffer = '';
+
+        function renderPinDots(isError = false) {
+            const dotsRow = document.getElementById('pinDotsRow');
+            if (!dotsRow) return;
+            const targetLen = Math.max(4, Math.min(6, (state.settings.securityPin || '').length || 4));
+            let html = '';
+            for (let i = 0; i < targetLen; i++) {
+                const filled = i < enteredPinBuffer.length;
+                html += `<span class="pin-dot ${filled ? 'filled' : ''} ${isError ? 'error' : ''}"></span>`;
+            }
+            dotsRow.innerHTML = html;
+        }
+
+        function openPinLockScreen() {
+            const savedPin = String(state.settings.securityPin || '');
+            if (!savedPin) return;
+            enteredPinBuffer = '';
+            document.getElementById('pinLockError').innerText = '';
+            document.getElementById('pinLockSub').innerText = `Enter your ${savedPin.length}-digit PIN to unlock PaperTrail.`;
+            renderPinDots(false);
+            document.body.classList.add('locked');
+            document.getElementById('pinLockOverlay').classList.add('open');
+        }
+
+        function closePinLockScreen() {
+            enteredPinBuffer = '';
+            const overlay = document.getElementById('pinLockOverlay');
+            if (overlay) overlay.classList.remove('open');
+            const authOverlay = document.getElementById('authOverlay');
+            if (!authOverlay || authOverlay.classList.contains('hidden')) {
+                document.body.classList.remove('locked');
+            }
+        }
+
+        function handlePinKey(digit) {
+            const savedPin = String(state.settings.securityPin || '');
+            const maxLen = Math.max(4, Math.min(6, savedPin.length || 6));
+            if (enteredPinBuffer.length >= maxLen) return;
+
+            enteredPinBuffer += String(digit);
+            document.getElementById('pinLockError').innerText = '';
+            renderPinDots(false);
+
+            if (savedPin && enteredPinBuffer.length === savedPin.length) {
+                setTimeout(() => submitPinEntry(), 90);
+            }
+        }
+
+        function handlePinBackspace() {
+            if (!enteredPinBuffer.length) return;
+            enteredPinBuffer = enteredPinBuffer.slice(0, -1);
+            document.getElementById('pinLockError').innerText = '';
+            renderPinDots(false);
+        }
+
+        function submitPinEntry() {
+            const savedPin = String(state.settings.securityPin || '');
+            if (!savedPin) {
+                closePinLockScreen();
+                return;
+            }
+            if (enteredPinBuffer === savedPin) {
+                closePinLockScreen();
+            } else {
+                renderPinDots(true);
+                document.getElementById('pinLockError').innerText = 'Incorrect PIN. Try again.';
+                const card = document.getElementById('pinLockCard');
+                card.classList.remove('pin-shake');
+                void card.offsetWidth;
+                card.classList.add('pin-shake');
+                setTimeout(() => {
+                    enteredPinBuffer = '';
+                    renderPinDots(false);
+                }, 420);
+            }
+        }
+
+        function lockAppNow() {
+            if (!state.settings.securityPin) return;
+            openPinLockScreen();
+        }
+
+        async function saveCustomPin() {
+            const input = document.getElementById('settingsPinInput');
+            if (!input) return;
+            const raw = input.value.trim();
+
+            if (!/^\d{4,6}$/.test(raw)) {
+                await showAppDialog({
+                    variant: 'warn',
+                    title: 'Invalid PIN Format',
+                    subtitle: '4 to 6 digits required',
+                    message: 'Please enter a numeric PIN that is 4, 5, or 6 digits long.',
+                    confirmText: 'Got It'
+                });
+                input.focus();
+                return;
+            }
+
+            state.settings.securityPin = raw;
+            input.value = '';
+            renderSettings();
+            await syncStateToCloud();
+
+            await showAppDialog({
+                variant: 'success',
+                title: 'App PIN Enabled',
+                subtitle: 'Extra security active',
+                message: `Your ${raw.length}-digit PIN is saved. PaperTrail will ask for this PIN each time you open the app.`,
+                confirmText: 'Done'
+            });
+        }
+
+        async function removeCustomPin() {
+            const confirmed = await showAppDialog({
+                variant: 'warn',
+                title: 'Remove App PIN',
+                subtitle: 'Disable PIN lock',
+                message: 'Remove your custom PIN? PaperTrail will open directly once you are signed in.',
+                confirmText: 'Remove PIN',
+                cancelText: 'Cancel'
+            });
+            if (!confirmed) return;
+
+            state.settings.securityPin = '';
+            const input = document.getElementById('settingsPinInput');
+            if (input) input.value = '';
+            renderSettings();
+            await syncStateToCloud();
+        }
+
+        async function handleForgotPinSignOut() {
+            const confirmed = await showAppDialog({
+                variant: 'warn',
+                title: 'Reset Forgotten PIN',
+                subtitle: 'Verify via account login',
+                message: 'To protect your data, you will be signed out. Sign back in with your email and password (or Google) to access your vault and set a new PIN in Settings.',
+                confirmText: 'Sign Out',
+                cancelText: 'Cancel'
+            });
+            if (!confirmed) return;
+            closePinLockScreen();
+            await signOutCloudAccount();
+        }
+
+        document.addEventListener('keydown', (e) => {
+            const pinOverlay = document.getElementById('pinLockOverlay');
+            if (!pinOverlay || !pinOverlay.classList.contains('open')) return;
+            if (document.getElementById('appDialogModal').classList.contains('open')) return;
+
+            if (/^[0-9]$/.test(e.key)) {
+                e.preventDefault();
+                handlePinKey(e.key);
+            } else if (e.key === 'Backspace') {
+                e.preventDefault();
+                handlePinBackspace();
+            } else if (e.key === 'Enter') {
+                e.preventDefault();
+                submitPinEntry();
+            }
+        });
+
         // ==================== SETTINGS RENDERING & ACTIONS ====================
                         function renderSettings() {
             const currentTheme = state.settings.theme || localStorage.getItem('papertrail_theme') || 'dark';
             applyTheme(currentTheme);
+
+            const hasPin = Boolean(state.settings.securityPin);
+            const pinBadge = document.getElementById('pinStatusBadge');
+            const pinManageRow = document.getElementById('pinManageRow');
+            const pinInput = document.getElementById('settingsPinInput');
+            if (pinBadge) {
+                pinBadge.innerText = hasPin ? `Active (${state.settings.securityPin.length}-Digit)` : 'Off';
+                pinBadge.style.color = hasPin ? 'var(--mint)' : '';
+                pinBadge.style.borderColor = hasPin ? 'var(--accent-border)' : '';
+                pinBadge.style.background = hasPin ? 'var(--accent-soft)' : '';
+            }
+            if (pinManageRow) pinManageRow.style.display = hasPin ? 'flex' : 'none';
+            if (pinInput) pinInput.placeholder = hasPin ? 'Enter new 4–6 digit PIN to change' : 'Enter 4–6 digit PIN';
 
             const isWeekly = state.settings.cycleMode === 'weekly';
             document.getElementById('btnModeWeekly').classList.toggle('active', isWeekly);
@@ -8477,6 +8822,13 @@ a,
             togglePreviewScanMode,
             addCustomCategory,
             removeCustomCategory,
+            handlePinKey,
+            handlePinBackspace,
+            submitPinEntry,
+            lockAppNow,
+            saveCustomPin,
+            removeCustomPin,
+            handleForgotPinSignOut,
             updateTheme,
             toggleThemeQuick,
             saveDisplayName,
