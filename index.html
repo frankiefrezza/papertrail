@@ -3783,12 +3783,29 @@ a,
                             </div>
                         </div>
 
-                        <div class="settings-card">
-                            <h3>Local Device Cache</h3>
-                            <p class="settings-desc" style="margin-bottom:8px;">
-                                Stores a local copy of your expenses and receipt thumbnails on this device for fast offline access. This cache does not reset with your weekly or monthly cycle—if it fills up, older local thumbnails are automatically trimmed while full receipts remain safe in Firebase.
+                                                <div class="settings-card">
+                            <h3>Receipt Scan &amp; Local Vault</h3>
+                            <p class="settings-desc" style="margin-bottom:10px;">
+                                Converts receipts into crisp Black &amp; White document scans (~30 KB each) and stores them in your browser's IndexedDB vault so they never fill up localStorage or require repeat Firebase downloads.
                             </p>
-                            <p class="settings-desc" id="storageText">Calculating local cache usage...</p>
+
+                            <div class="field-group" style="margin-top:0; margin-bottom:12px;">
+                                <label class="field-label">Default Scan Style</label>
+                                <div class="segmented">
+                                    <button type="button" class="seg-btn active" id="btnScanBW" onclick="updateReceiptScanSetting('bw', true)">B&amp;W Scan (Tiny)</button>
+                                    <button type="button" class="seg-btn" id="btnScanColor" onclick="updateReceiptScanSetting('bw', false)">Original Color</button>
+                                </div>
+                            </div>
+
+                            <div class="field-group" style="margin-top:0; margin-bottom:14px;">
+                                <label class="field-label">Photo Backup Mode</label>
+                                <div class="segmented">
+                                    <button type="button" class="seg-btn active" id="btnReceiptCloud" onclick="updateReceiptScanSetting('localOnly', false)">Local + Cloud</button>
+                                    <button type="button" class="seg-btn" id="btnReceiptLocalOnly" onclick="updateReceiptScanSetting('localOnly', true)">Device Only</button>
+                                </div>
+                            </div>
+
+                            <p class="settings-desc" id="storageText">Calculating local vault usage...</p>
                             <div class="storage-bar">
                                 <div class="storage-fill" id="storageFill"></div>
                             </div>
@@ -4017,10 +4034,11 @@ a,
                         </div>
                     </div>
 
-                    <!-- Receipt Preview -->
+                                        <!-- Receipt Preview -->
                     <div class="receipt-preview-wrap" id="receiptPreviewWrap">
                         <img id="receiptPreviewImg" class="receipt-preview-img" alt="Receipt Preview">
                         <div class="preview-overlay-actions">
+                            <button type="button" class="rescan-receipt-btn" id="toggleBwPreviewBtn" onclick="togglePreviewScanMode()">B&amp;W: On</button>
                             <button type="button" class="rescan-receipt-btn" onclick="rescanCurrentReceipt()">Re-scan</button>
                             <button type="button" class="remove-receipt-btn" onclick="clearReceiptImage()">Remove</button>
                         </div>
@@ -4425,14 +4443,16 @@ a,
             return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
         }
 
-        function createDefaultState() {
+                function createDefaultState() {
             return {
                 settings: {
                     cycleMode: 'monthly',
                     weekStartsOn: 0,
                     budgetTarget: 0,
                     theme: localStorage.getItem('papertrail_theme') || 'dark',
-                    customCategories: []
+                    customCategories: [],
+                    bwScan: true,
+                    localOnlyReceipts: false
                 },
                 activeCycleKey: '',
                 activeCycleLabel: '',
@@ -4783,7 +4803,90 @@ a,
 
         initCategoryPicker();
 
-                // ==================== STORAGE KEY HELPERS ====================
+                 // ==================== INDEXEDDB RECEIPT VAULT & STORAGE HELPERS ====================
+        const ReceiptVaultDB = (() => {
+            const DB_NAME = 'PaperTrailReceiptVault';
+            const STORE = 'receipts';
+            let dbPromise = null;
+
+            function open() {
+                if (dbPromise) return dbPromise;
+                dbPromise = new Promise((resolve, reject) => {
+                    const req = indexedDB.open(DB_NAME, 1);
+                    req.onupgradeneeded = () => {
+                        if (!req.result.objectStoreNames.contains(STORE)) {
+                            req.result.createObjectStore(STORE);
+                        }
+                    };
+                    req.onsuccess = () => resolve(req.result);
+                    req.onerror = () => reject(req.error);
+                });
+                return dbPromise;
+            }
+
+            function scopedKey(uid, id) {
+                return `${uid}:${id}`;
+            }
+
+            async function put(uid, id, dataUrl) {
+                if (!uid || !id || !dataUrl) return;
+                const db = await open();
+                return new Promise((resolve, reject) => {
+                    const tx = db.transaction(STORE, 'readwrite');
+                    tx.objectStore(STORE).put(dataUrl, scopedKey(uid, id));
+                    tx.oncomplete = () => resolve();
+                    tx.onerror = () => reject(tx.error);
+                });
+            }
+
+            async function get(uid, id) {
+                if (!uid || !id) return null;
+                const db = await open();
+                return new Promise((resolve, reject) => {
+                    const tx = db.transaction(STORE, 'readonly');
+                    const req = tx.objectStore(STORE).get(scopedKey(uid, id));
+                    req.onsuccess = () => resolve(req.result || null);
+                    req.onerror = () => reject(req.error);
+                });
+            }
+
+            async function remove(uid, id) {
+                if (!uid || !id) return;
+                const db = await open();
+                return new Promise((resolve, reject) => {
+                    const tx = db.transaction(STORE, 'readwrite');
+                    tx.objectStore(STORE).delete(scopedKey(uid, id));
+                    tx.oncomplete = () => resolve();
+                    tx.onerror = () => reject(tx.error);
+                });
+            }
+
+            async function getAllForUser(uid) {
+                if (!uid) return {};
+                const prefix = `${uid}:`;
+                const db = await open();
+                return new Promise((resolve, reject) => {
+                    const map = {};
+                    const tx = db.transaction(STORE, 'readonly');
+                    const req = tx.objectStore(STORE).openCursor();
+                    req.onsuccess = (e) => {
+                        const cursor = e.target.result;
+                        if (cursor) {
+                            if (typeof cursor.key === 'string' && cursor.key.startsWith(prefix)) {
+                                map[cursor.key.slice(prefix.length)] = cursor.value;
+                            }
+                            cursor.continue();
+                        } else {
+                            resolve(map);
+                        }
+                    };
+                    req.onerror = () => reject(req.error);
+                });
+            }
+
+            return { put, get, remove, getAllForUser };
+        })();
+
         function stateKeyFor(uid) { return `papertrail_v2_state_${uid}`; }
         function receiptsKeyFor(uid) { return `papertrail_v2_receipts_${uid}`; }
         function pendingReceiptsKeyFor(uid) { return `papertrail_v2_pending_receipts_${uid}`; }
@@ -4807,17 +4910,23 @@ a,
             if (!currentUser || !receiptId || !dataUrl) return;
             const targetUid = currentUser.uid;
 
-            // Mark receipt protected before saving to localStorage or starting network write
+            receiptCache[receiptId] = dataUrl;
+            ReceiptVaultDB.put(targetUid, receiptId, dataUrl)
+                .then(() => updateStorageMeter())
+                .catch(err => console.warn('IndexedDB receipt save warning:', err));
+
+            // If user enabled Device-Only photo storage, skip Firestore upload completely
+            if (state.settings.localOnlyReceipts) {
+                if (pendingReceiptIds.delete(receiptId)) {
+                    savePendingReceiptIds();
+                }
+                updateStorageMeter();
+                return;
+            }
+
             pendingReceiptIds.add(receiptId);
             savePendingReceiptIds();
 
-            // Refresh insertion order so newly saved receipts sit at the newest end of receiptCache
-            if (Object.prototype.hasOwnProperty.call(receiptCache, receiptId)) {
-                delete receiptCache[receiptId];
-            }
-            receiptCache[receiptId] = dataUrl;
-
-            // setDoc() resolves only after Firestore's server acknowledges the write
             setDoc(doc(db, 'users', targetUid, 'receipts', receiptId), {
                 dataUrl,
                 updatedAt
@@ -4830,19 +4939,25 @@ a,
                     }
                 })
                 .catch(err => {
-                    console.error('Receipt upload queued/failed (kept protected in local cache):', err);
+                    console.error('Receipt upload queued/failed (kept safe in IndexedDB):', err);
                 });
         }
 
         function flushPendingReceiptUploads() {
-            if (!currentUser || pendingReceiptIds.size === 0) return;
+            if (!currentUser || pendingReceiptIds.size === 0 || state.settings.localOnlyReceipts) return;
             Array.from(pendingReceiptIds).forEach(receiptId => {
                 const dataUrl = receiptCache[receiptId];
                 if (dataUrl) {
                     queueReceiptUpload(receiptId, dataUrl);
                 } else {
-                    pendingReceiptIds.delete(receiptId);
-                    savePendingReceiptIds();
+                    ReceiptVaultDB.get(currentUser.uid, receiptId).then(storedUrl => {
+                        if (storedUrl) {
+                            queueReceiptUpload(receiptId, storedUrl);
+                        } else {
+                            pendingReceiptIds.delete(receiptId);
+                            savePendingReceiptIds();
+                        }
+                    }).catch(() => {});
                 }
             });
         }
@@ -4871,6 +4986,7 @@ a,
                     savePendingReceiptIds();
                 }
                 if (currentUser) {
+                    ReceiptVaultDB.remove(currentUser.uid, receiptId).catch(() => {});
                     deleteDoc(doc(db, 'users', currentUser.uid, 'receipts', receiptId)).catch(() => {});
                 }
             }
@@ -5306,7 +5422,7 @@ a,
         });
 
                 // ==================== LOCAL-FIRST + CLOUD SYNC ENGINE ====================
-        function loadLocalDeviceCache(uid) {
+                function loadLocalDeviceCache(uid) {
             state = createDefaultState();
             receiptCache = {};
             pendingReceiptIds = new Set();
@@ -5325,12 +5441,15 @@ a,
                 }
             }
 
+            // Migrate any legacy localStorage receipts into IndexedDB and free up localStorage
+            let legacyReceipts = {};
             const rawReceipts = localStorage.getItem(receiptsKeyFor(uid));
             if (rawReceipts) {
                 try {
-                    receiptCache = JSON.parse(rawReceipts) || {};
+                    legacyReceipts = JSON.parse(rawReceipts) || {};
+                    Object.assign(receiptCache, legacyReceipts);
                 } catch {
-                    receiptCache = {};
+                    legacyReceipts = {};
                 }
             }
 
@@ -5339,14 +5458,33 @@ a,
                 try {
                     const parsedPending = JSON.parse(rawPending);
                     if (Array.isArray(parsedPending)) {
-                        pendingReceiptIds = new Set(
-                            parsedPending.filter(id => typeof id === 'string' && Boolean(receiptCache[id]))
-                        );
+                        pendingReceiptIds = new Set(parsedPending.filter(id => typeof id === 'string'));
                     }
                 } catch {
                     pendingReceiptIds = new Set();
                 }
             }
+
+            // Hydrate in-memory cache from IndexedDB
+            ReceiptVaultDB.getAllForUser(uid)
+                .then(async (idbMap) => {
+                    if (!currentUser || currentUser.uid !== uid) return;
+                    Object.assign(receiptCache, idbMap);
+
+                    const legacyEntries = Object.entries(legacyReceipts);
+                    if (legacyEntries.length > 0) {
+                        for (const [id, dataUrl] of legacyEntries) {
+                            if (!idbMap[id]) {
+                                await ReceiptVaultDB.put(uid, id, dataUrl);
+                            }
+                        }
+                        localStorage.removeItem(receiptsKeyFor(uid));
+                    }
+
+                    renderDashboard();
+                    updateStorageMeter();
+                })
+                .catch(err => console.warn('IndexedDB hydration error:', err));
 
             userAvatarData = localStorage.getItem(avatarKeyFor(uid)) || '';
 
@@ -5355,27 +5493,13 @@ a,
 
         function saveLocalDeviceCache() {
             if (!currentUser) return;
-            const stateJson = JSON.stringify(state);
             savePendingReceiptIds();
-
-            while (true) {
-                try {
-                    localStorage.setItem(stateKeyFor(currentUser.uid), stateJson);
-                    localStorage.setItem(receiptsKeyFor(currentUser.uid), JSON.stringify(receiptCache));
-                    updateStorageMeter();
-                    return;
-                } catch (err) {
-                    const evictableId = Object.keys(receiptCache).find(id => !pendingReceiptIds.has(id));
-                    if (evictableId) {
-                        // Drop the oldest already-uploaded local thumbnail first; full image stays safe in Firestore
-                        delete receiptCache[evictableId];
-                    } else {
-                        console.error('Local storage full (all cached receipts are pending upload):', err);
-                        updateStorageMeter();
-                        return;
-                    }
-                }
+            try {
+                localStorage.setItem(stateKeyFor(currentUser.uid), JSON.stringify(state));
+            } catch (err) {
+                console.error('Local state save error:', err);
             }
+            updateStorageMeter();
         }
 
         async function syncStateToCloud() {
@@ -6419,7 +6543,7 @@ a,
         }
 
         // ==================== SETTINGS RENDERING & ACTIONS ====================
-                function renderSettings() {
+                        function renderSettings() {
             const currentTheme = state.settings.theme || localStorage.getItem('papertrail_theme') || 'dark';
             applyTheme(currentTheme);
 
@@ -6429,9 +6553,36 @@ a,
             document.getElementById('weekStartGroup').style.display = isWeekly ? 'block' : 'none';
             document.getElementById('weekStartSelect').value = String(state.settings.weekStartsOn);
             document.getElementById('budgetInput').value = state.settings.budgetTarget > 0 ? state.settings.budgetTarget : '';
+
+            const isBw = state.settings.bwScan !== false;
+            const isLocalOnly = Boolean(state.settings.localOnlyReceipts);
+            const btnScanBW = document.getElementById('btnScanBW');
+            const btnScanColor = document.getElementById('btnScanColor');
+            const btnReceiptCloud = document.getElementById('btnReceiptCloud');
+            const btnReceiptLocalOnly = document.getElementById('btnReceiptLocalOnly');
+
+            if (btnScanBW && btnScanColor) {
+                btnScanBW.classList.toggle('active', isBw);
+                btnScanColor.classList.toggle('active', !isBw);
+            }
+            if (btnReceiptCloud && btnReceiptLocalOnly) {
+                btnReceiptCloud.classList.toggle('active', !isLocalOnly);
+                btnReceiptLocalOnly.classList.toggle('active', isLocalOnly);
+            }
+
             renderCustomCategoriesList();
             initCategoryPicker();
             updateStorageMeter();
+        }
+
+        function updateReceiptScanSetting(key, value) {
+            if (key === 'bw') {
+                state.settings.bwScan = Boolean(value);
+            } else if (key === 'localOnly') {
+                state.settings.localOnlyReceipts = Boolean(value);
+            }
+            renderSettings();
+            syncStateToCloud();
         }
 
         function updateCycleMode(newMode) {
@@ -6814,28 +6965,128 @@ a,
             if (wrap) wrap.classList.remove('active');
         }
 
-        function captureFromLiveCamera() {
+                let rawReceiptSourceDataUrl = null;
+        let currentReceiptIsBw = true;
+
+        function processReceiptDocumentScan(sourceDataUrl, bwMode = true) {
+            const maxW = 860;
+            const quality = bwMode ? 0.56 : 0.72;
+
+            return new Promise((resolve, reject) => {
+                const img = new Image();
+                img.onload = function() {
+                    let w = img.width;
+                    let h = img.height;
+                    if (w > maxW) {
+                        h = Math.round((h * maxW) / w);
+                        w = maxW;
+                    }
+
+                    const canvas = document.createElement('canvas');
+                    canvas.width = w;
+                    canvas.height = h;
+                    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+                    ctx.drawImage(img, 0, 0, w, h);
+
+                    if (bwMode) {
+                        const imgData = ctx.getImageData(0, 0, w, h);
+                        const px = imgData.data;
+                        const len = w * h;
+                        const gray = new Uint8Array(len);
+                        const integral = new Uint32Array(len);
+
+                        // 1. Luminance + summed-area table for local shadow normalization
+                        for (let y = 0; y < h; y++) {
+                            let rowSum = 0;
+                            const rowOff = y * w;
+                            for (let x = 0; x < w; x++) {
+                                const i = rowOff + x;
+                                const p = i * 4;
+                                const lum = (px[p] * 77 + px[p + 1] * 150 + px[p + 2] * 29) >> 8;
+                                gray[i] = lum;
+                                rowSum += lum;
+                                integral[i] = (y > 0 ? integral[rowOff - w + x] : 0) + rowSum;
+                            }
+                        }
+
+                        // 2. Adaptive background removal (white paper, crisp black ink)
+                        const radius = Math.max(16, Math.floor(w / 16));
+                        for (let y = 0; y < h; y++) {
+                            const y1 = Math.max(0, y - radius);
+                            const y2 = Math.min(h - 1, y + radius);
+                            const rowOff = y * w;
+
+                            for (let x = 0; x < w; x++) {
+                                const x1 = Math.max(0, x - radius);
+                                const x2 = Math.min(w - 1, x + radius);
+                                const area = (x2 - x1 + 1) * (y2 - y1 + 1);
+
+                                const sum =
+                                    integral[y2 * w + x2] -
+                                    (y1 > 0 ? integral[(y1 - 1) * w + x2] : 0) -
+                                    (x1 > 0 ? integral[y2 * w + (x1 - 1)] : 0) +
+                                    (y1 > 0 && x1 > 0 ? integral[(y1 - 1) * w + (x1 - 1)] : 0);
+
+                                const localMean = sum / area;
+                                const lum = gray[rowOff + x];
+                                const ratio = localMean > 25 ? lum / localMean : 1;
+
+                                let val;
+                                if (ratio >= 0.90) val = 255;
+                                else if (ratio <= 0.72) val = 0;
+                                else val = Math.round(((ratio - 0.72) / 0.18) * 255);
+
+                                const p = (rowOff + x) * 4;
+                                px[p] = px[p + 1] = px[p + 2] = val;
+                            }
+                        }
+                        ctx.putImageData(imgData, 0, 0);
+                    }
+
+                    const webp = canvas.toDataURL('image/webp', quality);
+                    resolve(webp.startsWith('data:image/webp') ? webp : canvas.toDataURL('image/jpeg', quality));
+                };
+                img.onerror = reject;
+                img.src = sourceDataUrl;
+            });
+        }
+
+        function updateBwPreviewButton() {
+            const btn = document.getElementById('toggleBwPreviewBtn');
+            if (!btn) return;
+            btn.style.display = rawReceiptSourceDataUrl ? 'inline-block' : 'none';
+            btn.innerText = currentReceiptIsBw ? 'B&W: On' : 'Color';
+        }
+
+        async function togglePreviewScanMode() {
+            if (!rawReceiptSourceDataUrl) return;
+            currentReceiptIsBw = !currentReceiptIsBw;
+            updateBwPreviewButton();
+            try {
+                const processed = await processReceiptDocumentScan(rawReceiptSourceDataUrl, currentReceiptIsBw);
+                pendingReceiptDataUrl = processed;
+                document.getElementById('receiptPreviewImg').src = processed;
+            } catch (err) {
+                console.error('Preview mode toggle error:', err);
+            }
+        }
+
+        async function captureFromLiveCamera() {
             const videoEl = document.getElementById('liveCameraVideo');
             if (!videoEl || !videoEl.videoWidth) return;
 
-            const maxW = 1200;
-            let w = videoEl.videoWidth;
-            let h = videoEl.videoHeight;
-            if (w > maxW) {
-                h = Math.round((h * maxW) / w);
-                w = maxW;
-            }
-
             const canvas = document.createElement('canvas');
-            canvas.width = w;
-            canvas.height = h;
+            canvas.width = videoEl.videoWidth;
+            canvas.height = videoEl.videoHeight;
             const ctx = canvas.getContext('2d');
-            ctx.drawImage(videoEl, 0, 0, w, h);
+            ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
 
             stopCameraStream();
 
-            const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.78);
-            applyReceiptPreviewAndScan(compressedDataUrl);
+            rawReceiptSourceDataUrl = canvas.toDataURL('image/jpeg', 0.9);
+            currentReceiptIsBw = state.settings.bwScan !== false;
+            const scannedDataUrl = await processReceiptDocumentScan(rawReceiptSourceDataUrl, currentReceiptIsBw);
+            applyReceiptPreviewAndScan(scannedDataUrl);
         }
 
         function handleReceiptFile(input) {
@@ -6843,31 +7094,17 @@ a,
             if (!file) return;
 
             const reader = new FileReader();
-            reader.onload = function(evt) {
-                const img = new Image();
-                img.onload = function() {
-                    const maxW = 1024;
-                    let w = img.width;
-                    let h = img.height;
-                    if (w > maxW) {
-                        h = Math.round((h * maxW) / w);
-                        w = maxW;
-                    }
-                    const canvas = document.createElement('canvas');
-                    canvas.width = w;
-                    canvas.height = h;
-                    const ctx = canvas.getContext('2d');
-                    ctx.drawImage(img, 0, 0, w, h);
-
-                    const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.74);
+            reader.onload = async function(evt) {
+                try {
+                    rawReceiptSourceDataUrl = evt.target.result;
+                    currentReceiptIsBw = state.settings.bwScan !== false;
+                    const scannedDataUrl = await processReceiptDocumentScan(rawReceiptSourceDataUrl, currentReceiptIsBw);
                     input.value = '';
-                    applyReceiptPreviewAndScan(compressedDataUrl);
-                };
-                img.onerror = function() {
+                    applyReceiptPreviewAndScan(scannedDataUrl);
+                } catch {
                     input.value = '';
                     setScanStatus('error', 'Unsupported image format — try taking a photo or JPEG/PNG');
-                };
-                img.src = evt.target.result;
+                }
             };
             reader.onerror = function() {
                 input.value = '';
@@ -6876,9 +7113,10 @@ a,
             reader.readAsDataURL(file);
         }
 
-            function applyReceiptPreviewAndScan(dataUrl) {
+        function applyReceiptPreviewAndScan(dataUrl) {
             pendingReceiptDataUrl = dataUrl;
             receiptExplicitlyRemoved = false;
+            updateBwPreviewButton();
             document.getElementById('receiptPreviewImg').src = dataUrl;
             document.getElementById('receiptPreviewWrap').classList.add('has-img');
             scanReceiptWithAI(dataUrl);
@@ -6889,7 +7127,7 @@ a,
             scanReceiptWithAI(pendingReceiptDataUrl);
         }
 
-                async function scanReceiptWithAI(dataUrl) {
+        async function scanReceiptWithAI(dataUrl) {
             if (activeScanAbortController) {
                 activeScanAbortController.abort();
             }
@@ -6905,7 +7143,8 @@ a,
             setScanStatus('scanning', 'Scanning receipt & extracting fields...');
 
             try {
-                // Strip the "data:image/jpeg;base64," header so Gemini receives raw base64
+                const mimeMatch = dataUrl.match(/^data:([^;]+);base64,/);
+                const detectedMime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
                 const cleanBase64 = dataUrl.replace(/^data:[^;]+;base64,/, '');
 
                 const response = await fetch('/api/scan-receipt', {
@@ -6914,7 +7153,7 @@ a,
                     signal: activeScanAbortController.signal,
                     body: JSON.stringify({
                         imageBase64: cleanBase64,
-                        mimeType: 'image/jpeg'
+                        mimeType: detectedMime
                     })
                 });
 
@@ -7025,9 +7264,11 @@ a,
                 activeScanAbortController = null;
             }
             pendingScanQueued = false;
-            stopCameraStream();
+                        stopCameraStream();
+            rawReceiptSourceDataUrl = null;
             pendingReceiptDataUrl = null;
             receiptExplicitlyRemoved = true;
+            updateBwPreviewButton();
             document.getElementById('cameraInput').value = '';
             document.getElementById('galleryInput').value = '';
             document.getElementById('receiptPreviewImg').src = '';
@@ -7683,20 +7924,34 @@ a,
             await syncStateToCloud();
         }
 
-        async function fetchReceiptDataUrl(itemId, legacyInline = null) {
+                async function fetchReceiptDataUrl(itemId, legacyInline = null) {
             if (receiptCache[itemId]) return receiptCache[itemId];
             if (legacyInline) {
                 receiptCache[itemId] = legacyInline;
+                if (currentUser) ReceiptVaultDB.put(currentUser.uid, itemId, legacyInline).catch(() => {});
                 return legacyInline;
             }
             if (!currentUser) return null;
 
+            // Check IndexedDB first before making a Firestore read
+            try {
+                const localIdbUrl = await ReceiptVaultDB.get(currentUser.uid, itemId);
+                if (localIdbUrl) {
+                    receiptCache[itemId] = localIdbUrl;
+                    return localIdbUrl;
+                }
+            } catch (err) {
+                console.warn('IndexedDB lookup warning:', err);
+            }
+
             try {
                 const snap = await getDoc(doc(db, 'users', currentUser.uid, 'receipts', itemId));
                 if (snap.exists() && snap.data().dataUrl) {
-                    receiptCache[itemId] = snap.data().dataUrl;
-                    saveLocalDeviceCache();
-                    return receiptCache[itemId];
+                    const cloudUrl = snap.data().dataUrl;
+                    receiptCache[itemId] = cloudUrl;
+                    await ReceiptVaultDB.put(currentUser.uid, itemId, cloudUrl).catch(() => {});
+                    updateStorageMeter();
+                    return cloudUrl;
                 }
             } catch (err) {
                 console.error('Error fetching receipt from cloud:', err);
@@ -8026,23 +8281,25 @@ a,
             return `"${s}"`;
         }
 
-                    function updateStorageMeter() {
+                           function updateStorageMeter() {
             if (!currentUser) return;
-            const rawState = localStorage.getItem(stateKeyFor(currentUser.uid)) || '';
-            const rawReceipts = localStorage.getItem(receiptsKeyFor(currentUser.uid)) || '';
-            const rawPending = localStorage.getItem(pendingReceiptsKeyFor(currentUser.uid)) || '';
-            const bytes = new Blob([rawState + rawReceipts + rawPending]).size;
-            const kb = (bytes / 1024).toFixed(1);
-            const maxKb = 4800;
-            const pct = Math.min(100, (bytes / 1024 / maxKb) * 100);
+            const photoValues = Object.values(receiptCache);
+            const photoBytes = photoValues.reduce((sum, val) => sum + (val ? val.length : 0), 0);
+            const mb = (photoBytes / (1024 * 1024)).toFixed(2);
+            const kb = (photoBytes / 1024).toFixed(0);
+            const softCapMb = 250; // IndexedDB comfortably holds hundreds of MBs
+            const pct = Math.min(100, (photoBytes / (1024 * 1024) / softCapMb) * 100);
 
             const txt = document.getElementById('storageText');
             const fill = document.getElementById('storageFill');
             if (txt && fill) {
+                const count = photoValues.length;
+                const sizeLabel = photoBytes >= 1024 * 1024 ? `${mb} MB` : `${kb} KB`;
                 const pendingNote = pendingReceiptIds.size > 0
-                    ? ` • ${pendingReceiptIds.size} offline ${pendingReceiptIds.size === 1 ? 'receipt' : 'receipts'} protected`
+                    ? ` • ${pendingReceiptIds.size} queued for cloud`
                     : '';
-                txt.innerText = `Local cache using ${kb} KB of ~4,800 KB (${pct.toFixed(1)}%)${pendingNote} • Backed up to Firebase.`;
+                const backupMode = state.settings.localOnlyReceipts ? 'Device-only mode' : 'Backed up to Firebase';
+                txt.innerText = `IndexedDB Vault: ${count} ${count === 1 ? 'receipt' : 'receipts'} (${sizeLabel})${pendingNote} • ${backupMode}.`;
                 fill.style.width = `${pct}%`;
             }
         }
@@ -8051,14 +8308,17 @@ a,
             if (!currentUser) return;
 
             const allCachedIds = Object.keys(receiptCache);
-            const clearableIds = allCachedIds.filter(id => !pendingReceiptIds.has(id));
+            const protectedIds = state.settings.localOnlyReceipts
+                ? new Set(allCachedIds)
+                : pendingReceiptIds;
+            const clearableIds = allCachedIds.filter(id => !protectedIds.has(id));
 
             if (allCachedIds.length === 0) {
                 await showAppDialog({
                     variant: 'info',
                     title: 'Photo Cache Already Empty',
                     subtitle: 'Nothing to clear',
-                    message: 'There are no receipt photos currently cached on this device.',
+                    message: 'There are no receipt photos currently stored in your local IndexedDB vault.',
                     confirmText: 'Got It'
                 });
                 return;
@@ -8067,16 +8327,18 @@ a,
             if (clearableIds.length === 0) {
                 await showAppDialog({
                     variant: 'warn',
-                    title: 'Offline Receipts Protected',
-                    subtitle: 'Waiting for Firestore sync',
-                    message: 'All cached receipt photos on this device were captured offline and have not finished uploading to Firebase yet. Reconnect to the internet to sync them first.',
+                    title: 'Local-Only / Unsynced Receipts Protected',
+                    subtitle: 'No cloud backup available',
+                    message: state.settings.localOnlyReceipts
+                        ? 'Your photos are in Device-Only mode and are not backed up to Firebase. Switch to "Local + Cloud" and sync before clearing local photos.'
+                        : 'All cached receipt photos on this device are still waiting to upload to Firebase. Reconnect to sync them first.',
                     confirmText: 'Got It'
                 });
                 return;
             }
 
-            const rawReceipts = localStorage.getItem(receiptsKeyFor(currentUser.uid)) || '';
-            const photoKb = (new Blob([rawReceipts]).size / 1024).toFixed(1);
+            const clearableBytes = clearableIds.reduce((sum, id) => sum + (receiptCache[id]?.length || 0), 0);
+            const photoKb = (clearableBytes / 1024).toFixed(1);
             const protectedCount = allCachedIds.length - clearableIds.length;
 
             const confirmed = await showAppDialog({
@@ -8084,10 +8346,10 @@ a,
                 title: 'Clear Local Photo Cache',
                 subtitle: 'Frees device storage • Keeps cloud backups',
                 message: protectedCount > 0
-                    ? `Remove ${clearableIds.length} synced receipt thumbnails from this browser? ${protectedCount} un-uploaded offline ${protectedCount === 1 ? 'receipt' : 'receipts'} will remain protected until synced.`
-                    : 'Remove cached receipt thumbnails from this browser? All expense entries and full-resolution receipts stay safely stored in Firebase and will reload automatically when viewed online.',
+                    ? `Remove ${clearableIds.length} synced receipt scans from this browser? ${protectedCount} un-uploaded ${protectedCount === 1 ? 'receipt' : 'receipts'} will remain protected.`
+                    : 'Remove cached receipt scans from this browser? All expense entries and scans stay safely stored in Firebase and will reload automatically when viewed online.',
                 summary: {
-                    leftTop: 'Synced Receipt Photos',
+                    leftTop: 'Synced Receipt Scans',
                     rightTop: `${photoKb} KB`,
                     rightTone: 'mint',
                     leftBottom: `${clearableIds.length} ${clearableIds.length === 1 ? 'photo' : 'photos'} clearable`,
@@ -8099,9 +8361,10 @@ a,
 
             if (!confirmed) return;
 
-            clearableIds.forEach(id => {
+            for (const id of clearableIds) {
                 delete receiptCache[id];
-            });
+                await ReceiptVaultDB.remove(currentUser.uid, id).catch(() => {});
+            }
             saveLocalDeviceCache();
 
             await showAppDialog({
@@ -8210,6 +8473,8 @@ a,
             updateCycleMode,
             updateWeekStart,
             updateBudgetTarget,
+            updateReceiptScanSetting,
+            togglePreviewScanMode,
             addCustomCategory,
             removeCustomCategory,
             updateTheme,
