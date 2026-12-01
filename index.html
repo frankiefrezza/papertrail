@@ -4448,7 +4448,8 @@ a,
         let currentUser = null;
         let unsubscribeState = null;
         let state = createDefaultState();
-                let receiptCache = {};
+        let receiptCache = {};
+        let pendingReceiptIds = new Set();
         let userDisplayName = '';
         let userAvatarData = '';
 
@@ -4495,10 +4496,17 @@ a,
             if (menu) menu.classList.toggle('open');
         }
 
-        document.addEventListener('click', (e) => {
+                document.addEventListener('click', (e) => {
             const wrap = document.getElementById('sortDropdownWrap');
             if (wrap && !wrap.contains(e.target)) {
                 closeSortMenu();
+            }
+
+            const catPanel = document.getElementById('catPickerPanel');
+            const catTrigger = document.getElementById('catSelectTrigger');
+            if (catPanel && catPanel.classList.contains('open') && !catPanel.contains(e.target) && (!catTrigger || !catTrigger.contains(e.target))) {
+                catPanel.classList.remove('open');
+                if (catTrigger) catTrigger.classList.remove('open');
             }
         });
 
@@ -4778,7 +4786,66 @@ a,
                 // ==================== STORAGE KEY HELPERS ====================
         function stateKeyFor(uid) { return `papertrail_v2_state_${uid}`; }
         function receiptsKeyFor(uid) { return `papertrail_v2_receipts_${uid}`; }
+        function pendingReceiptsKeyFor(uid) { return `papertrail_v2_pending_receipts_${uid}`; }
         function avatarKeyFor(uid) { return `papertrail_v2_avatar_${uid}`; }
+
+        function savePendingReceiptIds() {
+            if (!currentUser) return;
+            try {
+                const ids = Array.from(pendingReceiptIds);
+                if (ids.length > 0) {
+                    localStorage.setItem(pendingReceiptsKeyFor(currentUser.uid), JSON.stringify(ids));
+                } else {
+                    localStorage.removeItem(pendingReceiptsKeyFor(currentUser.uid));
+                }
+            } catch (err) {
+                console.warn('Could not persist pendingReceiptIds:', err);
+            }
+        }
+
+        function queueReceiptUpload(receiptId, dataUrl, updatedAt = Date.now()) {
+            if (!currentUser || !receiptId || !dataUrl) return;
+            const targetUid = currentUser.uid;
+
+            // Mark receipt protected before saving to localStorage or starting network write
+            pendingReceiptIds.add(receiptId);
+            savePendingReceiptIds();
+
+            // Refresh insertion order so newly saved receipts sit at the newest end of receiptCache
+            if (Object.prototype.hasOwnProperty.call(receiptCache, receiptId)) {
+                delete receiptCache[receiptId];
+            }
+            receiptCache[receiptId] = dataUrl;
+
+            // setDoc() resolves only after Firestore's server acknowledges the write
+            setDoc(doc(db, 'users', targetUid, 'receipts', receiptId), {
+                dataUrl,
+                updatedAt
+            })
+                .then(() => {
+                    if (!currentUser || currentUser.uid !== targetUid) return;
+                    if (pendingReceiptIds.delete(receiptId)) {
+                        savePendingReceiptIds();
+                        updateStorageMeter();
+                    }
+                })
+                .catch(err => {
+                    console.error('Receipt upload queued/failed (kept protected in local cache):', err);
+                });
+        }
+
+        function flushPendingReceiptUploads() {
+            if (!currentUser || pendingReceiptIds.size === 0) return;
+            Array.from(pendingReceiptIds).forEach(receiptId => {
+                const dataUrl = receiptCache[receiptId];
+                if (dataUrl) {
+                    queueReceiptUpload(receiptId, dataUrl);
+                } else {
+                    pendingReceiptIds.delete(receiptId);
+                    savePendingReceiptIds();
+                }
+            });
+        }
 
         function getReceiptStorageId(item) {
             if (!item) return '';
@@ -4800,6 +4867,9 @@ a,
 
             if (!stillReferenced) {
                 delete receiptCache[receiptId];
+                if (pendingReceiptIds.delete(receiptId)) {
+                    savePendingReceiptIds();
+                }
                 if (currentUser) {
                     deleteDoc(doc(db, 'users', currentUser.uid, 'receipts', receiptId)).catch(() => {});
                 }
@@ -4891,9 +4961,10 @@ a,
 
                 let pendingScanQueued = false;
 
-        window.addEventListener('online', () => {
+                window.addEventListener('online', () => {
             setSyncIndicator('syncing');
             syncStateToCloud();
+            flushPendingReceiptUploads();
             if (pendingScanQueued && pendingReceiptDataUrl) {
                 pendingScanQueued = false;
                 scanReceiptWithAI(pendingReceiptDataUrl);
@@ -5189,12 +5260,13 @@ a,
             const isFirstLaunch = !hasCompletedInitialSplash;
             hasCompletedInitialSplash = true;
 
-                        if (!user) {
+                            if (!user) {
                 currentUser = null;
                 userDisplayName = '';
                 userAvatarData = '';
                 state = createDefaultState();
                 receiptCache = {};
+                pendingReceiptIds = new Set();
                 clearAllDashboardFilters();
                 clearHistorySearch();
                 morphSplashIntoLoginCard(isFirstLaunch);
@@ -5213,6 +5285,7 @@ a,
 
             unlockAppUI(true);
             startRealtimeCloudSync(user.uid);
+            flushPendingReceiptUploads();
 
                         if (navigator.onLine) {
                 try {
@@ -5232,10 +5305,11 @@ a,
             }
         });
 
-        // ==================== LOCAL-FIRST + CLOUD SYNC ENGINE ====================
+                // ==================== LOCAL-FIRST + CLOUD SYNC ENGINE ====================
         function loadLocalDeviceCache(uid) {
             state = createDefaultState();
             receiptCache = {};
+            pendingReceiptIds = new Set();
 
             const rawState = localStorage.getItem(stateKeyFor(uid));
             if (rawState) {
@@ -5251,12 +5325,26 @@ a,
                 }
             }
 
-                        const rawReceipts = localStorage.getItem(receiptsKeyFor(uid));
+            const rawReceipts = localStorage.getItem(receiptsKeyFor(uid));
             if (rawReceipts) {
                 try {
                     receiptCache = JSON.parse(rawReceipts) || {};
                 } catch {
                     receiptCache = {};
+                }
+            }
+
+            const rawPending = localStorage.getItem(pendingReceiptsKeyFor(uid));
+            if (rawPending) {
+                try {
+                    const parsedPending = JSON.parse(rawPending);
+                    if (Array.isArray(parsedPending)) {
+                        pendingReceiptIds = new Set(
+                            parsedPending.filter(id => typeof id === 'string' && Boolean(receiptCache[id]))
+                        );
+                    }
+                } catch {
+                    pendingReceiptIds = new Set();
                 }
             }
 
@@ -5268,6 +5356,7 @@ a,
         function saveLocalDeviceCache() {
             if (!currentUser) return;
             const stateJson = JSON.stringify(state);
+            savePendingReceiptIds();
 
             while (true) {
                 try {
@@ -5276,12 +5365,13 @@ a,
                     updateStorageMeter();
                     return;
                 } catch (err) {
-                    const cachedIds = Object.keys(receiptCache);
-                    if (cachedIds.length > 0) {
-                        // Drop the oldest local thumbnail first; full image stays safe in Firestore
-                        delete receiptCache[cachedIds[0]];
+                    const evictableId = Object.keys(receiptCache).find(id => !pendingReceiptIds.has(id));
+                    if (evictableId) {
+                        // Drop the oldest already-uploaded local thumbnail first; full image stays safe in Firestore
+                        delete receiptCache[evictableId];
                     } else {
-                        console.error('Local storage full:', err);
+                        console.error('Local storage full (all cached receipts are pending upload):', err);
+                        updateStorageMeter();
                         return;
                     }
                 }
@@ -5367,8 +5457,9 @@ a,
             });
         }
 
-        async function forceCloudSync() {
+                async function forceCloudSync() {
             await syncStateToCloud();
+            flushPendingReceiptUploads();
         }
 
         // ==================== DATE & CYCLE HELPERS ====================
@@ -5516,7 +5607,7 @@ a,
                         createdAt: Date.now()
                     };
 
-                    if (entryDate >= activeMonthInfo.start && entryDate <= activeMonthInfo.end) {
+                    if (entryDate >= currentMonthInfo.start && entryDate <= currentMonthInfo.end) {
                         state.activeExpenses.unshift(newEntry);
                     } else {
                         upsertExpenseIntoHistoryByReceiptDate(newEntry);
@@ -6867,9 +6958,24 @@ a,
                     filledCount++;
                 }
 
+                                let scannedDateNote = '';
                 if (result.date && /^\d{4}-\d{2}-\d{2}$/.test(result.date)) {
                     const dateEl = document.getElementById('expDate');
-                    dateEl.value = result.date;
+                    const now = new Date();
+                    const currentYear = now.getFullYear();
+                    const scannedYear = Number(result.date.slice(0, 4));
+                    let normalizedDate = result.date;
+
+                    if (scannedYear < currentYear) {
+                        const thisYearCandidate = `${currentYear}${result.date.slice(4)}`;
+                        if (thisYearCandidate <= toLocalDateStr(now)) {
+                            normalizedDate = thisYearCandidate;
+                        } else {
+                            scannedDateNote = ` (check year: ${result.date})`;
+                        }
+                    }
+
+                    dateEl.value = normalizedDate;
                     highlightAutoFilledField(dateEl);
                     filledCount++;
                 }
@@ -6896,8 +7002,8 @@ a,
                     highlightAutoFilledField(noteEl);
                 }
 
-                if (filledCount > 0) {
-                    setScanStatus('success', 'Auto-filled from receipt — review & save');
+                                if (filledCount > 0) {
+                    setScanStatus('success', `Auto-filled from receipt — review & save${scannedDateNote}`);
                 } else {
                     setScanStatus('error', 'Scan succeeded but returned empty fields — enter manually');
                 }
@@ -7317,7 +7423,28 @@ a,
 
                                    try {
                 const todayAddedStr = toLocalDateStr(new Date());
-                const isPastPeriodReceipt = Boolean(state.activeCycleStart && date < state.activeCycleStart);
+                const nowObj = new Date();
+                const currentMonthStart = toLocalDateStr(new Date(nowObj.getFullYear(), nowObj.getMonth(), 1));
+                const archiveBoundary = state.settings.cycleMode === 'weekly'
+                    ? currentMonthStart
+                    : state.activeCycleStart;
+                const isOlderThanBoundary = Boolean(archiveBoundary && date < archiveBoundary);
+
+                let routeToHistory = false;
+                if (isOlderThanBoundary && (!editId || editSource === 'active')) {
+                    const targetBucket = getMonthBucketFromDateStr(date);
+                    routeToHistory = await showAppDialog({
+                        variant: 'info',
+                        icon: 'archive',
+                        title: 'Past-Period Receipt Date',
+                        subtitle: `Dated ${date}`,
+                        message: `This receipt is dated before your current period (${archiveBoundary}). Keep it on your Active Trail or file it into History (${targetBucket.label})?`,
+                        confirmText: 'File in History',
+                        cancelText: 'Keep in Active Trail'
+                    });
+                } else if (editId && editSource !== 'active') {
+                    routeToHistory = isOlderThanBoundary;
+                }
 
                 // Handle Multi-Category Split Save (upload receipt once under a shared receiptId)
                 if (isSplitMode && !editId) {
@@ -7326,12 +7453,8 @@ a,
                     const sharedReceiptId = hasReceipt ? `rcp_${baseTs}` : '';
                     let routedBucket = null;
 
-                    if (hasReceipt) {
-                        receiptCache[sharedReceiptId] = pendingReceiptDataUrl;
-                        setDoc(doc(db, 'users', currentUser.uid, 'receipts', sharedReceiptId), {
-                            dataUrl: pendingReceiptDataUrl,
-                            updatedAt: baseTs
-                        }).catch(err => console.error('Split receipt upload failed:', err));
+                                        if (hasReceipt) {
+                        queueReceiptUpload(sharedReceiptId, pendingReceiptDataUrl, baseTs);
                     }
 
                     validSplits.reverse().forEach((sp, idx) => {
@@ -7351,7 +7474,7 @@ a,
                             createdAt: baseTs + idx
                         };
 
-                        if (isPastPeriodReceipt) {
+                        if (routeToHistory) {
                             routedBucket = upsertExpenseIntoHistoryByReceiptDate(entryObj);
                         } else {
                             state.activeExpenses.unshift(entryObj);
@@ -7394,17 +7517,13 @@ a,
                 const previousReceiptId = getReceiptStorageId(existingEntry);
                 let resolvedReceiptId = previousReceiptId || expenseId;
 
-                if (pendingReceiptDataUrl) {
+                                if (pendingReceiptDataUrl) {
                     // If editing one line of a shared split and replacing its photo with a new image,
                     // give this line its own receipt doc so sibling split lines keep the original receipt.
                     if (existingEntry && existingEntry.receiptId && receiptCache[existingEntry.receiptId] && receiptCache[existingEntry.receiptId] !== pendingReceiptDataUrl) {
                         resolvedReceiptId = expenseId;
                     }
-                    receiptCache[resolvedReceiptId] = pendingReceiptDataUrl;
-                    setDoc(doc(db, 'users', currentUser.uid, 'receipts', resolvedReceiptId), {
-                        dataUrl: pendingReceiptDataUrl,
-                        updatedAt: Date.now()
-                    }).catch(err => console.error('Receipt upload queued/failed:', err));
+                    queueReceiptUpload(resolvedReceiptId, pendingReceiptDataUrl, Date.now());
                 }
 
                 const receiptFieldUpdate = {
@@ -7437,7 +7556,7 @@ a,
                     };
                     if (!updatedEntry.receiptId) delete updatedEntry.receiptId;
 
-                    if (!isPastPeriodReceipt) {
+                                        if (!routeToHistory) {
                         state.activeExpenses.unshift(updatedEntry);
                         if (previousReceiptId && (!hasReceipt || previousReceiptId !== resolvedReceiptId)) cleanupOrphanedReceipt(previousReceiptId);
                         closeModal('expenseModal');
@@ -7471,7 +7590,7 @@ a,
                         };
                         if (!updatedEntry.receiptId) delete updatedEntry.receiptId;
 
-                        if (isPastPeriodReceipt) {
+                            if (routeToHistory) {
                             state.activeExpenses.splice(idx, 1);
                             const bucket = upsertExpenseIntoHistoryByReceiptDate(updatedEntry);
                             if (previousReceiptId && (!hasReceipt || previousReceiptId !== resolvedReceiptId)) cleanupOrphanedReceipt(previousReceiptId);
@@ -7501,7 +7620,7 @@ a,
                         createdAt: Date.now()
                     };
 
-                                        if (isPastPeriodReceipt) {
+                        if (routeToHistory) {
                         const bucket = upsertExpenseIntoHistoryByReceiptDate(newEntry);
                         expandedHistoryYears.add(bucket.year);
                         expandedHistoryMonths.add(bucket.ym);
@@ -7907,19 +8026,23 @@ a,
             return `"${s}"`;
         }
 
-                function updateStorageMeter() {
+                    function updateStorageMeter() {
             if (!currentUser) return;
             const rawState = localStorage.getItem(stateKeyFor(currentUser.uid)) || '';
             const rawReceipts = localStorage.getItem(receiptsKeyFor(currentUser.uid)) || '';
-            const bytes = new Blob([rawState + rawReceipts]).size;
+            const rawPending = localStorage.getItem(pendingReceiptsKeyFor(currentUser.uid)) || '';
+            const bytes = new Blob([rawState + rawReceipts + rawPending]).size;
             const kb = (bytes / 1024).toFixed(1);
             const maxKb = 4800;
             const pct = Math.min(100, (bytes / 1024 / maxKb) * 100);
 
-                        const txt = document.getElementById('storageText');
+            const txt = document.getElementById('storageText');
             const fill = document.getElementById('storageFill');
             if (txt && fill) {
-                txt.innerText = `Local cache using ${kb} KB of ~4,800 KB (${pct.toFixed(1)}%) • Backed up to Firebase.`;
+                const pendingNote = pendingReceiptIds.size > 0
+                    ? ` • ${pendingReceiptIds.size} offline ${pendingReceiptIds.size === 1 ? 'receipt' : 'receipts'} protected`
+                    : '';
+                txt.innerText = `Local cache using ${kb} KB of ~4,800 KB (${pct.toFixed(1)}%)${pendingNote} • Backed up to Firebase.`;
                 fill.style.width = `${pct}%`;
             }
         }
@@ -7927,8 +8050,10 @@ a,
         async function clearLocalPhotoCache() {
             if (!currentUser) return;
 
-            const cachedCount = Object.keys(receiptCache).length;
-            if (cachedCount === 0) {
+            const allCachedIds = Object.keys(receiptCache);
+            const clearableIds = allCachedIds.filter(id => !pendingReceiptIds.has(id));
+
+            if (allCachedIds.length === 0) {
                 await showAppDialog({
                     variant: 'info',
                     title: 'Photo Cache Already Empty',
@@ -7939,19 +8064,33 @@ a,
                 return;
             }
 
+            if (clearableIds.length === 0) {
+                await showAppDialog({
+                    variant: 'warn',
+                    title: 'Offline Receipts Protected',
+                    subtitle: 'Waiting for Firestore sync',
+                    message: 'All cached receipt photos on this device were captured offline and have not finished uploading to Firebase yet. Reconnect to the internet to sync them first.',
+                    confirmText: 'Got It'
+                });
+                return;
+            }
+
             const rawReceipts = localStorage.getItem(receiptsKeyFor(currentUser.uid)) || '';
             const photoKb = (new Blob([rawReceipts]).size / 1024).toFixed(1);
+            const protectedCount = allCachedIds.length - clearableIds.length;
 
             const confirmed = await showAppDialog({
                 variant: 'info',
                 title: 'Clear Local Photo Cache',
                 subtitle: 'Frees device storage • Keeps cloud backups',
-                message: 'Remove cached receipt thumbnails from this browser? All expense entries and full-resolution receipts stay safely stored in Firebase and will reload automatically when viewed online.',
+                message: protectedCount > 0
+                    ? `Remove ${clearableIds.length} synced receipt thumbnails from this browser? ${protectedCount} un-uploaded offline ${protectedCount === 1 ? 'receipt' : 'receipts'} will remain protected until synced.`
+                    : 'Remove cached receipt thumbnails from this browser? All expense entries and full-resolution receipts stay safely stored in Firebase and will reload automatically when viewed online.',
                 summary: {
-                    leftTop: 'Cached Receipt Photos',
+                    leftTop: 'Synced Receipt Photos',
                     rightTop: `${photoKb} KB`,
                     rightTone: 'mint',
-                    leftBottom: `${cachedCount} ${cachedCount === 1 ? 'photo' : 'photos'} on this device`,
+                    leftBottom: `${clearableIds.length} ${clearableIds.length === 1 ? 'photo' : 'photos'} clearable`,
                     rightBottom: 'Cloud Safe'
                 },
                 confirmText: 'Clear Photo Cache',
@@ -7960,14 +8099,16 @@ a,
 
             if (!confirmed) return;
 
-            receiptCache = {};
+            clearableIds.forEach(id => {
+                delete receiptCache[id];
+            });
             saveLocalDeviceCache();
 
             await showAppDialog({
                 variant: 'success',
                 title: 'Photo Cache Cleared',
                 subtitle: 'Device storage freed',
-                message: 'Local receipt thumbnails have been removed from this device. Your cloud receipts remain untouched.',
+                message: 'Synced local receipt thumbnails have been removed from this device. Your cloud receipts remain untouched.',
                 confirmText: 'Done'
             });
         }
@@ -8010,10 +8151,11 @@ a,
                     .map(item => getReceiptStorageId(item))
             ].filter(Boolean));
 
-            const preservedTheme = state.settings.theme;
+                        const preservedTheme = state.settings.theme;
             state = createDefaultState();
             state.settings.theme = preservedTheme;
             receiptCache = {};
+            pendingReceiptIds.clear();
             receiptIdsToDelete.forEach(id => cleanupOrphanedReceipt(id));
             checkAndRolloverCycle(false);
             saveLocalDeviceCache();
