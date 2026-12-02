@@ -1130,12 +1130,156 @@ a,
             margin-top: 1px;
         }
 
-        .merchant-row-amt {
+                .merchant-row-amt {
             font-family: 'JetBrains Mono', monospace;
             font-size: 12.5px;
             font-weight: 700;
             color: var(--mint);
             flex-shrink: 0;
+        }
+
+        /* --- Dedicated Recurring Subscriptions Section --- */
+        .subs-section {
+            margin-bottom: 18px;
+        }
+
+        .subs-section .section-header {
+            margin-top: 0;
+        }
+
+        .subs-title-group {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            min-width: 0;
+        }
+
+        .subs-summary-pill {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 11px;
+            font-weight: 700;
+            color: var(--mint);
+            background: var(--accent-soft);
+            border: 1px solid var(--accent-border);
+            padding: 2px 8px;
+            border-radius: 999px;
+            white-space: nowrap;
+        }
+
+        .subs-list {
+            display: flex;
+            flex-direction: column;
+            gap: 9px;
+        }
+
+        .sub-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-md);
+            padding: 12px 14px;
+            box-shadow: var(--card-shadow);
+            cursor: pointer;
+            transition: background 0.18s ease, border-color 0.18s ease;
+        }
+
+        .sub-item:hover {
+            background: var(--bg-card-hover);
+            border-color: var(--border-strong);
+        }
+
+        .sub-icon {
+            width: 38px;
+            height: 38px;
+            border-radius: 11px;
+            background: var(--accent-soft);
+            border: 1px solid var(--accent-border);
+            color: var(--mint);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+
+        .sub-title-row {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            min-width: 0;
+        }
+
+        .sub-freq-badge {
+            font-size: 10px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            padding: 2px 7px;
+            border-radius: 6px;
+            flex-shrink: 0;
+        }
+
+        .sub-freq-badge.monthly {
+            background: var(--accent-soft);
+            border: 1px solid var(--accent-border);
+            color: var(--mint);
+        }
+
+        .sub-freq-badge.yearly {
+            background: var(--icon-bg);
+            border: 1px solid var(--icon-border);
+            color: var(--cyan);
+        }
+
+        .sub-renewal-pill {
+            font-weight: 600;
+            color: var(--text-secondary);
+        }
+
+        .sub-renewal-pill.soon {
+            color: var(--warning);
+            font-weight: 700;
+        }
+
+        .sub-price-col {
+            text-align: right;
+            flex-shrink: 0;
+        }
+
+        .sub-amount-unit {
+            font-size: 11px;
+            font-weight: 600;
+            color: var(--text-muted);
+        }
+
+        .sub-equiv {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 10.5px;
+            color: var(--text-muted);
+            margin-top: 2px;
+        }
+
+        .sub-schedule-panel {
+            display: none;
+            margin-top: 12px;
+            background: var(--bg-input);
+            border: 1px solid var(--accent-border);
+            border-radius: var(--radius-md);
+            padding: 12px;
+            animation: fadeSlideIn 0.18s ease;
+        }
+
+        .sub-schedule-panel.open {
+            display: block;
+        }
+
+        .sub-schedule-hint {
+            font-size: 11.5px;
+            color: var(--mint);
+            margin-top: 8px;
+            font-weight: 600;
         }
 
                 /* --- Search & Compact Filter/Sort Row --- */
@@ -3776,8 +3920,20 @@ a,
                         </div>
                     </div>
 
-                    <!-- Right / Main Feed Column -->
+                                        <!-- Right / Main Feed Column -->
                     <div class="dashboard-feed-col">
+                        <!-- Dedicated Recurring Subscriptions Section -->
+                        <div class="subs-section" id="subscriptionsSection">
+                            <div class="section-header">
+                                <div class="subs-title-group">
+                                    <span class="section-title">Recurring Subscriptions</span>
+                                    <span class="subs-summary-pill" id="subsSummaryPill">$0.00/mo</span>
+                                </div>
+                                <button type="button" class="text-action" onclick="openSubscriptionModal()">+ Add Sub</button>
+                            </div>
+                            <div class="subs-list" id="subscriptionsList"></div>
+                        </div>
+
                         <div class="section-header">
                             <span class="section-title">Active Expenses</span>
                             <span style="font-size:11px; color:var(--text-muted);" id="cycleCountdown"></span>
@@ -4253,9 +4409,35 @@ a,
                     </div>
                 </div>
 
-                <!-- Expandable Icon Category Grid -->
+                                <!-- Expandable Icon Category Grid -->
                 <div class="cat-picker-panel" id="catPickerPanel">
                     <div class="cat-picker-grid" id="catPickerGrid"></div>
+                </div>
+
+                <!-- Recurring Subscription Schedule Panel (Shown when Subscriptions category is active) -->
+                <div class="sub-schedule-panel" id="expenseSubSchedulePanel">
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px;">
+                        <label for="expSubRecurring" style="display:inline-flex; align-items:center; gap:8px; font-size:12.5px; font-weight:700; color:var(--text-main); cursor:pointer;">
+                            <input type="checkbox" id="expSubRecurring" checked onchange="syncExpenseSubscriptionPanel()" style="width:16px; height:16px; accent-color:var(--mint);">
+                            Repeat as recurring subscription
+                        </label>
+                    </div>
+                    <div id="expSubScheduleFields">
+                        <div class="form-grid-2" style="align-items:end;">
+                            <div class="field-group" style="margin-top:0;">
+                                <label class="field-label">Billing Cycle</label>
+                                <div class="segmented" style="padding:3px;">
+                                    <button type="button" class="seg-btn active" id="btnExpSubMonthly" style="padding:8px 6px; font-size:12px;" onclick="setExpenseSubFrequency('monthly')">Monthly</button>
+                                    <button type="button" class="seg-btn" id="btnExpSubYearly" style="padding:8px 6px; font-size:12px;" onclick="setExpenseSubFrequency('yearly')">Yearly</button>
+                                </div>
+                            </div>
+                            <div class="field-group" style="margin-top:0;">
+                                <label class="field-label" for="expSubRenewalDate">Exact Renewal Date</label>
+                                <input type="date" id="expSubRenewalDate" class="text-input" oninput="updateExpenseSubHint()">
+                            </div>
+                        </div>
+                        <div class="sub-schedule-hint" id="expSubScheduleHint">Renews on the 1st of every month</div>
+                    </div>
                 </div>
 
                 <!-- Single-Receipt Category Split Toggle & Panel -->
@@ -4307,7 +4489,77 @@ a,
                     <input type="text" id="expCustomPayment" class="text-input" placeholder="e.g. Amex Gold, Business Card, Store Credit...">
                 </div>
 
-                <button type="submit" class="btn-submit" id="saveExpenseBtn">Save &amp; Sync to Trail</button>
+                                <button type="submit" class="btn-submit" id="saveExpenseBtn">Save &amp; Sync to Trail</button>
+            </form>
+        </div>
+    </div>
+
+    <!-- ==================== MODAL: ADD / EDIT SUBSCRIPTION ==================== -->
+    <div class="modal-backdrop" id="subscriptionModal" onclick="handleBackdropClose(event, 'subscriptionModal')">
+        <div class="sheet">
+            <div class="sheet-header">
+                <div class="sheet-title" id="subModalHeading">Add Subscription</div>
+                <button type="button" class="close-btn" aria-label="Close" onclick="closeModal('subscriptionModal')">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                </button>
+            </div>
+
+            <form id="subscriptionForm" onsubmit="saveSubscription(event)">
+                <input type="hidden" id="editSubRuleId">
+                <input type="hidden" id="subFrequency" value="monthly">
+
+                <div class="amount-box">
+                    <span class="currency-prefix">$</span>
+                    <input type="number" id="subAmount" class="amount-input" placeholder="0.00" step="0.01" min="0.01" inputmode="decimal" required>
+                </div>
+
+                <div class="field-group" style="margin-top:0;">
+                    <label class="field-label" for="subTitle">Subscription Service</label>
+                    <input type="text" id="subTitle" class="text-input" placeholder="e.g. Gemini Plus, iCloud+, Spotify, Prime..." required>
+                </div>
+
+                <div class="form-grid-2" style="align-items:end;">
+                    <div class="field-group">
+                        <label class="field-label">Billing Frequency</label>
+                        <div class="segmented" style="padding:4px;">
+                            <button type="button" class="seg-btn active" id="btnSubModalMonthly" style="padding:9px 8px; font-size:12.5px;" onclick="setSubModalFrequency('monthly')">Monthly</button>
+                            <button type="button" class="seg-btn" id="btnSubModalYearly" style="padding:9px 8px; font-size:12.5px;" onclick="setSubModalFrequency('yearly')">Yearly</button>
+                        </div>
+                    </div>
+
+                    <div class="field-group">
+                        <label class="field-label" for="subRenewalDate">Exact Renewal Date</label>
+                        <input type="date" id="subRenewalDate" class="text-input" oninput="updateSubModalHint()" required>
+                    </div>
+                </div>
+                <div class="sub-schedule-hint" id="subModalScheduleHint">Renews on the 1st of every month</div>
+
+                <div class="form-grid-2">
+                    <div class="field-group">
+                        <label class="field-label" for="subPayment">Payment Method</label>
+                        <select id="subPayment" class="select-input" onchange="handleSubPaymentChange(this.value)">
+                            <option value="Apple Pay">Apple Pay</option>
+                            <option value="Google Pay">Google Pay</option>
+                            <option value="Credit Card">Credit Card</option>
+                            <option value="Debit Card">Debit Card</option>
+                            <option value="Bank Transfer / ACH">Bank Transfer / ACH</option>
+                            <option value="PayPal">PayPal</option>
+                            <option value="__custom__">Custom...</option>
+                        </select>
+                    </div>
+
+                    <div class="field-group">
+                        <label class="field-label" for="subNote">Note (Optional)</label>
+                        <input type="text" id="subNote" class="text-input" placeholder="Plan tier, family plan...">
+                    </div>
+                </div>
+
+                <div class="field-group" id="customSubPaymentGroup" style="display:none;">
+                    <label class="field-label" for="subCustomPayment">Custom Payment Method</label>
+                    <input type="text" id="subCustomPayment" class="text-input" placeholder="e.g. Amex Gold, Virtual Card...">
+                </div>
+
+                <button type="submit" class="btn-submit" id="saveSubBtn">Save Subscription</button>
             </form>
         </div>
     </div>
@@ -4869,10 +5121,12 @@ a,
                 btn.classList.toggle('selected', btn.dataset.cat === found.id);
             });
 
-            if (!keepOpen) {
+                        if (!keepOpen) {
                 document.getElementById('catPickerPanel').classList.remove('open');
                 document.getElementById('catSelectTrigger').classList.remove('open');
             }
+
+            syncExpenseSubscriptionPanel();
         }
 
         function renderCustomCategoriesList() {
@@ -5851,7 +6105,11 @@ a,
                 changed = true;
             }
 
-            if (applyMonthlySubscriptionsForNow(now)) {
+                        if (migrateLegacySubscriptions()) {
+                changed = true;
+            }
+
+            if (syncSubscriptionsWithCycles(now)) {
                 changed = true;
             }
 
@@ -5862,55 +6120,203 @@ a,
             return changed;
         }
 
-        function applyMonthlySubscriptionsForNow(now = new Date()) {
+        function getOrdinalSuffix(dayNum) {
+            const d = Number(dayNum) || 1;
+            if (d >= 11 && d <= 13) return `${d}th`;
+            switch (d % 10) {
+                case 1: return `${d}st`;
+                case 2: return `${d}nd`;
+                case 3: return `${d}rd`;
+                default: return `${d}th`;
+            }
+        }
+
+        function addMonthsClamped(dateStr, monthsToAdd, preferredDay = null) {
+            const [y, m, d] = dateStr.split('-').map(Number);
+            const anchorDay = preferredDay || d;
+            const totalMonths = (y * 12 + (m - 1)) + monthsToAdd;
+            const newY = Math.floor(totalMonths / 12);
+            const newM = (totalMonths % 12) + 1;
+            const maxDay = new Date(newY, newM, 0).getDate();
+            const clampedDay = Math.min(maxDay, Math.max(1, anchorDay));
+            return `${newY}-${String(newM).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
+        }
+
+        function formatRenewalScheduleHint(dateStr, frequency) {
+            if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+                return frequency === 'yearly'
+                    ? 'Renews once per year on the selected date'
+                    : 'Renews every month on the selected day';
+            }
+            const d = parseLocalDate(dateStr);
+            if (frequency === 'yearly') {
+                const monthDay = d.toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
+                return `Renews automatically every year on ${monthDay}`;
+            }
+            return `Renews automatically on the ${getOrdinalSuffix(d.getDate())} of every month`;
+        }
+
+        function isSubscriptionEntry(item) {
+            if (!item) return false;
+            return Boolean(
+                item.isSubscription ||
+                item.subRuleId ||
+                (typeof item.id === 'string' && item.id.startsWith('sub_')) ||
+                item.category === 'Subscriptions'
+            );
+        }
+
+        function migrateLegacySubscriptions() {
+            state.subscriptions = Array.isArray(state.subscriptions) ? state.subscriptions : [];
+            let changed = false;
+            const now = new Date();
+            const ymNow = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+
+            // 1. Upgrade legacy rules that only had dayOfMonth to full frequency + renewalDate
+            state.subscriptions.forEach(rule => {
+                if (!rule) return;
+                if (!rule.frequency) {
+                    rule.frequency = 'monthly';
+                    changed = true;
+                }
+                if (!rule.renewalDate || !/^\d{4}-\d{2}-\d{2}$/.test(rule.renewalDate)) {
+                    const baseYm = (rule.lastAutoAddedYm && /^\d{4}-\d{2}$/.test(rule.lastAutoAddedYm))
+                        ? rule.lastAutoAddedYm
+                        : ymNow;
+                    const day = Math.min(31, Math.max(1, Number(rule.dayOfMonth) || 1));
+                    rule.anchorDay = day;
+                    rule.renewalDate = addMonthsClamped(`${baseYm}-01`, 0, day);
+                    changed = true;
+                }
+                if (!rule.anchorDay) {
+                    rule.anchorDay = Number(rule.renewalDate.split('-')[2]) || 1;
+                    changed = true;
+                }
+            });
+
+            // 2. Tag any existing active Subscription entries so they separate into the Subscriptions panel
+            state.activeExpenses.forEach(item => {
+                if (!isSubscriptionEntry(item)) return;
+                if (!item.isSubscription) {
+                    item.isSubscription = true;
+                    changed = true;
+                }
+                const normTitle = (item.title || '').trim().toLowerCase();
+                let matchingRule = state.subscriptions.find(
+                    r => r.id === item.subRuleId || (r.title || '').trim().toLowerCase() === normTitle
+                );
+                if (!matchingRule && normTitle) {
+                    const entryDate = (item.date && /^\d{4}-\d{2}-\d{2}$/.test(item.date)) ? item.date : toLocalDateStr(now);
+                    matchingRule = {
+                        id: 'subrule_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+                        title: item.title,
+                        amount: Number(item.amount || 0),
+                        category: 'Subscriptions',
+                        frequency: 'monthly',
+                        renewalDate: entryDate,
+                        anchorDay: Number(entryDate.split('-')[2]) || 1,
+                        payment: item.payment || 'Apple Pay',
+                        note: item.note || '',
+                        active: true,
+                        lastBilledCycleKey: state.activeCycleKey
+                    };
+                    state.subscriptions.push(matchingRule);
+                    changed = true;
+                }
+                if (matchingRule && item.subRuleId !== matchingRule.id) {
+                    item.subRuleId = matchingRule.id;
+                    changed = true;
+                }
+            });
+
+            return changed;
+        }
+
+        function syncSubscriptionsWithCycles(now = new Date()) {
             const subs = Array.isArray(state.subscriptions) ? state.subscriptions : [];
             if (subs.length === 0) return false;
 
-            const currentMonthInfo = getCycleInfoForDate(now, 'monthly', state.settings.weekStartsOn);
-            const currentYm = currentMonthInfo.key.slice(2); // "YYYY-MM"
             const todayStr = toLocalDateStr(now);
-            const activeMonthInfo = getCycleInfoForDate(now, state.settings.cycleMode, state.settings.weekStartsOn);
-            let addedAny = false;
+            const cycleStart = state.activeCycleStart;
+            const cycleEnd = state.activeCycleEnd;
+            const cycleKey = state.activeCycleKey;
+            let changed = false;
 
             subs.forEach(rule => {
                 if (!rule || rule.active === false) return;
-                if (rule.lastAutoAddedYm === currentYm) return;
+                const freq = rule.frequency === 'yearly' ? 'yearly' : 'monthly';
+                const stepMonths = freq === 'yearly' ? 12 : 1;
+                const anchorDay = Number(rule.anchorDay) || Number((rule.renewalDate || '').split('-')[2]) || 1;
 
-                const safeDay = Math.min(28, Math.max(1, Number(rule.dayOfMonth) || 1));
-                const entryDate = `${currentYm}-${String(safeDay).padStart(2, '0')}`;
-                const entryId = `sub_${rule.id}_${currentYm}`;
-
-                const alreadyExists = [
-                    ...state.activeExpenses,
-                    ...state.history.flatMap(arc => arc.items || [])
-                ].some(item => item.id === entryId);
-
-                if (!alreadyExists) {
-                    const newEntry = {
-                        id: entryId,
-                        amount: Number(rule.amount || 0),
-                        title: rule.title || 'Subscription',
-                        category: 'Subscriptions',
-                        date: entryDate,
-                        addedDate: todayStr,
-                        payment: rule.payment || 'Apple Pay',
-                        note: rule.note || 'Monthly subscription',
-                        hasReceipt: false,
-                        createdAt: Date.now()
-                    };
-
-                    if (entryDate >= currentMonthInfo.start && entryDate <= currentMonthInfo.end) {
-                        state.activeExpenses.unshift(newEntry);
-                    } else {
-                        upsertExpenseIntoHistoryByReceiptDate(newEntry);
-                    }
-                    addedAny = true;
+                if (!rule.renewalDate || !/^\d{4}-\d{2}-\d{2}$/.test(rule.renewalDate)) {
+                    rule.renewalDate = addMonthsClamped(todayStr, 0, anchorDay);
+                    changed = true;
                 }
 
-                rule.lastAutoAddedYm = currentYm;
+                // Advance renewalDate forward until it reaches or passes the current active cycle start
+                let guard = 0;
+                while (cycleStart && rule.renewalDate < cycleStart && guard < 120) {
+                    rule.renewalDate = addMonthsClamped(rule.renewalDate, stepMonths, anchorDay);
+                    changed = true;
+                    guard++;
+                }
+
+                // If this subscription's renewal date falls inside the active cycle, ensure its charge is recorded
+                if (cycleStart && cycleEnd && rule.renewalDate >= cycleStart && rule.renewalDate <= cycleEnd) {
+                    const existingIdx = state.activeExpenses.findIndex(
+                        e => e.subRuleId === rule.id || e.id === `sub_${rule.id}_${cycleKey}`
+                    );
+
+                    if (existingIdx === -1) {
+                        state.activeExpenses.unshift({
+                            id: `sub_${rule.id}_${cycleKey}`,
+                            subRuleId: rule.id,
+                            isSubscription: true,
+                            amount: Number(rule.amount || 0),
+                            title: rule.title || 'Subscription',
+                            category: 'Subscriptions',
+                            date: rule.renewalDate,
+                            addedDate: todayStr,
+                            payment: rule.payment || 'Apple Pay',
+                            note: rule.note || (freq === 'yearly' ? 'Yearly subscription' : 'Monthly subscription'),
+                            hasReceipt: false,
+                            createdAt: Date.now()
+                        });
+                        rule.lastBilledCycleKey = cycleKey;
+                        changed = true;
+                    } else {
+                        // Keep existing active charge aligned with any edits to the subscription rule
+                        const cur = state.activeExpenses[existingIdx];
+                        if (
+                            Math.abs(Number(cur.amount) - Number(rule.amount)) >= 0.01 ||
+                            cur.title !== rule.title ||
+                            cur.date !== rule.renewalDate ||
+                            cur.payment !== rule.payment
+                        ) {
+                            state.activeExpenses[existingIdx] = {
+                                ...cur,
+                                amount: Number(rule.amount || 0),
+                                title: rule.title || 'Subscription',
+                                date: rule.renewalDate,
+                                payment: rule.payment || 'Apple Pay',
+                                note: rule.note || cur.note || ''
+                            };
+                            changed = true;
+                        }
+                    }
+                } else {
+                    // If the user edited the renewalDate to a future cycle, remove any unbilled placeholder in this cycle
+                    const beforeLen = state.activeExpenses.length;
+                    state.activeExpenses = state.activeExpenses.filter(
+                        e => !(e.subRuleId === rule.id && e.isSubscription)
+                    );
+                    if (state.activeExpenses.length !== beforeLen) {
+                        changed = true;
+                    }
+                }
             });
 
-            return addedAny;
+            return changed;
         }
 
                 function showRolloverBanner(msg, showHistoryLink = false) {
@@ -6033,9 +6439,11 @@ a,
             document.getElementById('activeCycleDates').innerText = state.activeCycleLabel;
             document.getElementById('cycleCountdown').innerText = getDaysRemainingInCycle(state.activeCycleEnd);
 
-            const expenses = [...state.activeExpenses].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
+                        const expenses = [...state.activeExpenses].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
+            const singularExpenses = expenses.filter(e => !isSubscriptionEntry(e));
             const total = expenses.reduce((sum, e) => sum + Number(e.amount), 0);
             const receiptCount = expenses.filter(e => itemHasReceipt(e)).length;
+            renderSubscriptionsSection();
 
                         const start = state.activeCycleStart ? parseLocalDate(state.activeCycleStart) : new Date();
             const end = state.activeCycleEnd ? parseLocalDate(state.activeCycleEnd) : start;
@@ -6124,8 +6532,8 @@ a,
                 }).join('');
             }
 
-                        const merchantTotals = new Map();
-            expenses.forEach(e => {
+                const merchantTotals = new Map();
+            singularExpenses.forEach(e => {
                 const rawTitle = (e.title || 'Untitled').trim();
                 const key = rawTitle.toLowerCase();
                 const current = merchantTotals.get(key);
@@ -6178,7 +6586,7 @@ a,
             const rawQuery = (searchInputEl ? searchInputEl.value : '').trim();
             const query = rawQuery.toLowerCase();
 
-            const filtered = expenses
+            const filtered = singularExpenses
                 .filter(e => {
                     const hasImg = itemHasReceipt(e);
                     const matchesReceipt =
@@ -6222,21 +6630,21 @@ a,
                 if (query) activeTags.push(`Search: "${rawQuery}"`);
 
                 if (activeTags.length > 0) {
-                    filtersText.innerText = `Showing ${filtered.length} of ${expenses.length} • ${activeTags.join(' • ')}`;
+                    filtersText.innerText = `Showing ${filtered.length} of ${singularExpenses.length} • ${activeTags.join(' • ')}`;
                     filtersBar.classList.add('show');
                 } else {
                     filtersBar.classList.remove('show');
                 }
             }
 
-            const listEl = document.getElementById('activeExpenseList');
+                        const listEl = document.getElementById('activeExpenseList');
             if (filtered.length === 0) {
                 listEl.innerHTML = `
                     <div class="empty-state">
                         <div class="empty-state-icon">${UI_SVGS.receiptEmpty}</div>
-                        <h3>${expenses.length === 0 ? 'No expenses logged this cycle' : 'No matching expenses'}</h3>
-                        <p>${expenses.length === 0
-                            ? 'Tap "Log Expense" to scan a receipt with AI or record what you spent today.'
+                        <h3>${singularExpenses.length === 0 ? 'No singular expenses logged this cycle' : 'No matching expenses'}</h3>
+                        <p>${singularExpenses.length === 0
+                            ? 'Recurring subscriptions appear in their own section above. Tap "Log Expense" to add a purchase.'
                             : 'Try clearing your search or category filter.'}</p>
                     </div>
                 `;
@@ -8214,20 +8622,24 @@ a,
                         renderDashboard();
                         if (document.getElementById('view-history').classList.contains('active')) renderHistory();
                         showRolloverBanner(`Filed under History → ${bucket.year} → ${bucket.label}.`, true);
-                        if (category === 'Subscriptions') {
-                            await maybePromptMonthlySubscription({ amount, title, payment, note, date });
+                                                if (category === 'Subscriptions' && document.getElementById('expSubRecurring')?.checked) {
+                            const subFreq = document.getElementById('btnExpSubYearly')?.classList.contains('active') ? 'yearly' : 'monthly';
+                            const subRenewalDate = document.getElementById('expSubRenewalDate')?.value || date;
+                            upsertSubscriptionRule({ amount, title, payment, note, frequency: subFreq, renewalDate: subRenewalDate });
                         }
                         await syncStateToCloud();
                         return;
+                    } else if (category === 'Subscriptions' && document.getElementById('expSubRecurring')?.checked) {
+                        const subFreq = document.getElementById('btnExpSubYearly')?.classList.contains('active') ? 'yearly' : 'monthly';
+                        const subRenewalDate = document.getElementById('expSubRenewalDate')?.value || date;
+                        upsertSubscriptionRule({ amount, title, payment, note, frequency: subFreq, renewalDate: subRenewalDate });
+                        syncSubscriptionsWithCycles();
                     } else {
                         state.activeExpenses.unshift(newEntry);
                     }
                 }
 
                 closeModal('expenseModal');
-                if (!editId && category === 'Subscriptions') {
-                    await maybePromptMonthlySubscription({ amount, title, payment, note, date });
-                }
                 switchView('dashboard');
                 await syncStateToCloud();
             } finally {
@@ -8415,48 +8827,73 @@ a,
             }
         }
 
-                    async function maybePromptMonthlySubscription({ amount, title, payment, note, date }) {
+                            let expenseSubFrequency = 'monthly';
+
+        function syncExpenseSubscriptionPanel() {
+            const cat = document.getElementById('expCategory')?.value || '';
+            const editId = document.getElementById('editExpenseId')?.value || '';
+            const panel = document.getElementById('expenseSubSchedulePanel');
+            const splitRow = document.getElementById('splitToggleRow');
+            if (!panel) return;
+
+            const showSubPanel = (cat === 'Subscriptions' && !editId && !isSplitMode);
+            panel.classList.toggle('open', showSubPanel);
+            if (splitRow && !editId) {
+                splitRow.style.display = cat === 'Subscriptions' ? 'none' : 'flex';
+            }
+
+            if (showSubPanel) {
+                const isChecked = document.getElementById('expSubRecurring')?.checked !== false;
+                const fieldsBox = document.getElementById('expSubScheduleFields');
+                if (fieldsBox) fieldsBox.style.display = isChecked ? 'block' : 'none';
+
+                const renewalInput = document.getElementById('expSubRenewalDate');
+                const expDateVal = document.getElementById('expDate')?.value || toLocalDateStr(new Date());
+                if (renewalInput && !renewalInput.value) {
+                    renewalInput.value = expDateVal;
+                }
+                updateExpenseSubHint();
+            }
+        }
+
+        function setExpenseSubFrequency(freq) {
+            expenseSubFrequency = freq === 'yearly' ? 'yearly' : 'monthly';
+            document.getElementById('btnExpSubMonthly')?.classList.toggle('active', expenseSubFrequency === 'monthly');
+            document.getElementById('btnExpSubYearly')?.classList.toggle('active', expenseSubFrequency === 'yearly');
+            updateExpenseSubHint();
+        }
+
+        function updateExpenseSubHint() {
+            const dateVal = document.getElementById('expSubRenewalDate')?.value || document.getElementById('expDate')?.value;
+            const hintEl = document.getElementById('expSubScheduleHint');
+            if (hintEl) {
+                hintEl.innerText = formatRenewalScheduleHint(dateVal, expenseSubFrequency);
+            }
+        }
+
+        function upsertSubscriptionRule({ id = null, amount, title, payment, note, frequency = 'monthly', renewalDate }) {
             state.subscriptions = Array.isArray(state.subscriptions) ? state.subscriptions : [];
-            const dayNum = date ? Math.min(28, Math.max(1, parseLocalDate(date).getDate())) : Math.min(28, Math.max(1, new Date().getDate()));
-            const entryYm = (date && /^\d{4}-\d{2}-\d{2}$/.test(date))
-                ? date.slice(0, 7)
-                : toLocalDateStr(new Date()).slice(0, 7);
-            const currentYm = toLocalDateStr(new Date()).slice(0, 7);
+            const validDate = (renewalDate && /^\d{4}-\d{2}-\d{2}$/.test(renewalDate))
+                ? renewalDate
+                : toLocalDateStr(new Date());
+            const anchorDay = Number(validDate.split('-')[2]) || 1;
+            const normalizedTitle = title.trim().toLowerCase();
 
-            const addMonthly = await showAppDialog({
-                variant: 'info',
-                icon: 'info',
-                title: 'Add Each Month?',
-                subtitle: 'Subscription Schedule',
-                message: 'Do you want this subscription automatically added to each monthly trail?',
-                summary: {
-                    leftTop: title,
-                    rightTop: `${formatMoney(amount)} / mo`,
-                    rightTone: 'mint',
-                    leftBottom: `Bills around day ${dayNum}`,
-                    rightBottom: payment
-                },
-                confirmText: 'Yes, Each Month',
-                cancelText: 'No, Just Once'
-            });
-
-            if (!addMonthly) return;
-
-            const normalizedTitle = title.toLowerCase();
-            const existingIdx = state.subscriptions.findIndex(
-                r => (r.title || '').trim().toLowerCase() === normalizedTitle
-            );
+            const existingIdx = id
+                ? state.subscriptions.findIndex(r => r.id === id)
+                : state.subscriptions.findIndex(r => (r.title || '').trim().toLowerCase() === normalizedTitle);
 
             const ruleData = {
-                id: existingIdx >= 0 ? state.subscriptions[existingIdx].id : 'subrule_' + Date.now(),
-                title,
+                id: existingIdx >= 0 ? state.subscriptions[existingIdx].id : ('subrule_' + Date.now()),
+                title: title.trim(),
                 amount: Number(amount),
                 category: 'Subscriptions',
-                payment,
-                note: note || '',
-                dayOfMonth: dayNum,
-                active: true,
-                lastAutoAddedYm: entryYm === currentYm ? currentYm : (existingIdx >= 0 ? state.subscriptions[existingIdx].lastAutoAddedYm : null)
+                frequency: frequency === 'yearly' ? 'yearly' : 'monthly',
+                renewalDate: validDate,
+                anchorDay,
+                payment: payment || 'Apple Pay',
+                note: (note || '').trim(),
+                active: true
             };
 
             if (existingIdx >= 0) {
@@ -8464,6 +8901,255 @@ a,
             } else {
                 state.subscriptions.push(ruleData);
             }
+            return ruleData;
+        }
+
+        function getUpcomingDisplayDate(rule) {
+            const todayStr = toLocalDateStr(new Date());
+            const freq = rule.frequency === 'yearly' ? 'yearly' : 'monthly';
+            const stepMonths = freq === 'yearly' ? 12 : 1;
+            const anchorDay = Number(rule.anchorDay) || Number((rule.renewalDate || '').split('-')[2]) || 1;
+            let nextDate = rule.renewalDate || todayStr;
+            let guard = 0;
+            while (nextDate < todayStr && guard < 120) {
+                nextDate = addMonthsClamped(nextDate, stepMonths, anchorDay);
+                guard++;
+            }
+            return nextDate;
+        }
+
+        function renderSubscriptionsSection() {
+            const listEl = document.getElementById('subscriptionsList');
+            const summaryPill = document.getElementById('subsSummaryPill');
+            if (!listEl || !summaryPill) return;
+
+            const subs = (Array.isArray(state.subscriptions) ? state.subscriptions : [])
+                .filter(r => r && r.active !== false)
+                .map(rule => ({
+                    ...rule,
+                    displayRenewalDate: getUpcomingDisplayDate(rule)
+                }))
+                .sort((a, b) => a.displayRenewalDate.localeCompare(b.displayRenewalDate));
+
+            const monthlyRunRate = subs.reduce((sum, r) => {
+                const amt = Number(r.amount || 0);
+                return sum + (r.frequency === 'yearly' ? amt / 12 : amt);
+            }, 0);
+
+            summaryPill.innerText = subs.length === 0
+                ? 'None active'
+                : `${subs.length} active • ${formatMoney(monthlyRunRate)}/mo`;
+
+            if (subs.length === 0) {
+                listEl.innerHTML = `
+                    <div class="sub-item" onclick="openSubscriptionModal()" style="justify-content:center; border-style:dashed; padding:14px;">
+                        <span style="font-size:12.5px; color:var(--text-secondary); font-weight:600;">
+                            No recurring subscriptions yet — tap <span style="color:var(--mint); font-weight:700;">+ Add Sub</span> to track monthly or yearly plans.
+                        </span>
+                    </div>
+                `;
+                return;
+            }
+
+            const now = new Date();
+            const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+            listEl.innerHTML = subs.map(rule => {
+                const isYearly = rule.frequency === 'yearly';
+                const renDateObj = parseLocalDate(rule.displayRenewalDate);
+                const diffDays = Math.round((renDateObj - today) / (1000 * 60 * 60 * 24));
+
+                const dateFormatted = renDateObj.toLocaleDateString('en-US', {
+                    month: 'short',
+                    day: 'numeric',
+                    ...(isYearly ? { year: 'numeric' } : {})
+                });
+
+                let renewalText = `Renews ${dateFormatted}`;
+                let isSoon = false;
+                if (diffDays === 0) {
+                    renewalText = `Renews today (${dateFormatted})`;
+                    isSoon = true;
+                } else if (diffDays === 1) {
+                    renewalText = `Renews tomorrow (${dateFormatted})`;
+                    isSoon = true;
+                } else if (diffDays > 1 && diffDays <= 5) {
+                    renewalText = `Renews ${dateFormatted} (in ${diffDays}d)`;
+                    isSoon = true;
+                }
+
+                const monthlyEquiv = isYearly ? `${formatMoney(Number(rule.amount || 0) / 12)}/mo` : '';
+
+                return `
+                    <div class="sub-item" onclick="openSubscriptionModal('${escapeAttr(rule.id)}')">
+                        <div class="exp-left">
+                            <div class="sub-icon">${getCategorySvg('Subscriptions', 18)}</div>
+                            <div class="exp-info">
+                                <div class="sub-title-row">
+                                    <span class="exp-title">${escapeHtml(rule.title)}</span>
+                                    <span class="sub-freq-badge ${isYearly ? 'yearly' : 'monthly'}">${isYearly ? 'Yearly' : 'Monthly'}</span>
+                                </div>
+                                <div class="exp-meta">
+                                    <span class="sub-renewal-pill ${isSoon ? 'soon' : ''}">${escapeHtml(renewalText)}</span>
+                                    <span>•</span>
+                                    <span>${escapeHtml(rule.payment || 'Apple Pay')}</span>
+                                </div>
+                                ${rule.note ? `<div class="exp-note">${escapeHtml(rule.note)}</div>` : ''}
+                            </div>
+                        </div>
+                        <div class="exp-right">
+                            <div class="sub-price-col">
+                                <div class="exp-amount">${formatMoney(rule.amount)}<span class="sub-amount-unit">${isYearly ? '/yr' : '/mo'}</span></div>
+                                ${monthlyEquiv ? `<div class="sub-equiv">${monthlyEquiv}</div>` : ''}
+                            </div>
+                            <div class="exp-actions">
+                                <button type="button" class="icon-btn" title="Edit Subscription" onclick="event.stopPropagation(); openSubscriptionModal('${escapeAttr(rule.id)}')">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/>
+                                        <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/>
+                                    </svg>
+                                </button>
+                                <button type="button" class="icon-btn del" title="Remove Subscription" onclick="event.stopPropagation(); deleteSubscriptionRule('${escapeAttr(rule.id)}')">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <polyline points="3 6 5 6 21 6"/>
+                                        <path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6m5 0V4a1 1 0 011-1h2a1 1 0 011 1v2"/>
+                                    </svg>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function handleSubPaymentChange(val) {
+            const group = document.getElementById('customSubPaymentGroup');
+            const customInput = document.getElementById('subCustomPayment');
+            if (!group || !customInput) return;
+
+            if (val === '__custom__') {
+                group.style.display = 'block';
+                customInput.required = true;
+                setTimeout(() => customInput.focus(), 50);
+            } else {
+                group.style.display = 'none';
+                customInput.required = false;
+                customInput.value = '';
+            }
+        }
+
+        function setSubModalFrequency(freq) {
+            const normalized = freq === 'yearly' ? 'yearly' : 'monthly';
+            document.getElementById('subFrequency').value = normalized;
+            document.getElementById('btnSubModalMonthly').classList.toggle('active', normalized === 'monthly');
+            document.getElementById('btnSubModalYearly').classList.toggle('active', normalized === 'yearly');
+            updateSubModalHint();
+        }
+
+        function updateSubModalHint() {
+            const dateVal = document.getElementById('subRenewalDate')?.value;
+            const freq = document.getElementById('subFrequency')?.value || 'monthly';
+            const hintEl = document.getElementById('subModalScheduleHint');
+            if (hintEl) {
+                hintEl.innerText = formatRenewalScheduleHint(dateVal, freq);
+            }
+        }
+
+        function openSubscriptionModal(ruleId = null) {
+            const form = document.getElementById('subscriptionForm');
+            if (!form) return;
+            form.reset();
+            handleSubPaymentChange('Apple Pay');
+
+            if (ruleId) {
+                const rule = (state.subscriptions || []).find(r => r.id === ruleId);
+                if (!rule) return;
+
+                document.getElementById('subModalHeading').innerText = 'Edit Subscription';
+                document.getElementById('saveSubBtn').innerText = 'Update Subscription';
+                document.getElementById('editSubRuleId').value = rule.id;
+                document.getElementById('subAmount').value = rule.amount;
+                document.getElementById('subTitle').value = rule.title;
+                document.getElementById('subRenewalDate').value = rule.renewalDate || toLocalDateStr(new Date());
+                setSubModalFrequency(rule.frequency || 'monthly');
+
+                const paymentSelect = document.getElementById('subPayment');
+                const hasPreset = Array.from(paymentSelect.options).some(
+                    opt => opt.value === rule.payment && opt.value !== '__custom__'
+                );
+                if (hasPreset) {
+                    paymentSelect.value = rule.payment;
+                    handleSubPaymentChange(rule.payment);
+                } else {
+                    paymentSelect.value = '__custom__';
+                    handleSubPaymentChange('__custom__');
+                    document.getElementById('subCustomPayment').value = rule.payment || '';
+                }
+
+                document.getElementById('subNote').value = rule.note || '';
+            } else {
+                document.getElementById('subModalHeading').innerText = 'Add Subscription';
+                document.getElementById('saveSubBtn').innerText = 'Save Subscription';
+                document.getElementById('editSubRuleId').value = '';
+                document.getElementById('subRenewalDate').value = toLocalDateStr(new Date());
+                setSubModalFrequency('monthly');
+            }
+
+            document.getElementById('subscriptionModal').classList.add('open');
+        }
+
+        async function saveSubscription(e) {
+            e.preventDefault();
+            if (!currentUser) return;
+
+            const editId = document.getElementById('editSubRuleId').value || null;
+            const amount = parseFloat(document.getElementById('subAmount').value);
+            const title = document.getElementById('subTitle').value.trim();
+            const frequency = document.getElementById('subFrequency').value === 'yearly' ? 'yearly' : 'monthly';
+            const renewalDate = document.getElementById('subRenewalDate').value;
+            const rawPayment = document.getElementById('subPayment').value;
+            const customPayment = document.getElementById('subCustomPayment').value.trim();
+            const payment = rawPayment === '__custom__' ? (customPayment || 'Custom') : rawPayment;
+            const note = document.getElementById('subNote').value.trim();
+
+            if (isNaN(amount) || amount <= 0 || !title || !renewalDate) return;
+
+            upsertSubscriptionRule({ id: editId, amount, title, payment, note, frequency, renewalDate });
+            syncSubscriptionsWithCycles();
+
+            closeModal('subscriptionModal');
+            renderDashboard();
+            await syncStateToCloud();
+        }
+
+        async function deleteSubscriptionRule(ruleId) {
+            const rule = (state.subscriptions || []).find(r => r.id === ruleId);
+            if (!rule) return;
+
+            const isYearly = rule.frequency === 'yearly';
+            const confirmed = await showAppDialog({
+                variant: 'danger',
+                title: 'Remove Subscription',
+                subtitle: 'Stop recurring renewals',
+                message: 'Remove this subscription from your recurring schedule? Past archived cycles in History will stay intact.',
+                summary: {
+                    leftTop: rule.title,
+                    rightTop: `${formatMoney(rule.amount)}${isYearly ? '/yr' : '/mo'}`,
+                    rightTone: 'danger',
+                    leftBottom: formatRenewalScheduleHint(getUpcomingDisplayDate(rule), rule.frequency),
+                    rightBottom: rule.payment || 'Subscription'
+                },
+                confirmText: 'Remove',
+                cancelText: 'Cancel'
+            });
+
+            if (!confirmed) return;
+
+            state.subscriptions = (state.subscriptions || []).filter(r => r.id !== ruleId);
+            state.activeExpenses = state.activeExpenses.filter(e => e.subRuleId !== ruleId);
+
+            renderDashboard();
+            await syncStateToCloud();
         }
 
         async function viewReceipt(itemId, sourceId) {
@@ -8868,7 +9554,16 @@ a,
             addSplitRow,
             removeSplitRow,
             updateSplitRow,
-            updateSplitSummary
+            updateSplitSummary,
+            syncExpenseSubscriptionPanel,
+            setExpenseSubFrequency,
+            updateExpenseSubHint,
+            openSubscriptionModal,
+            setSubModalFrequency,
+            updateSubModalHint,
+            handleSubPaymentChange,
+            saveSubscription,
+            deleteSubscriptionRule
         });
     </script>
 </body>
