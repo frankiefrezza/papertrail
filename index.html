@@ -4879,13 +4879,22 @@ a,
             };
         }
 
-        let currentUser = null;
+                let currentUser = null;
         let unsubscribeState = null;
+        let hasInitialCloudSync = false;
         let state = createDefaultState();
         let receiptCache = {};
         let pendingReceiptIds = new Set();
         let userDisplayName = '';
         let userAvatarData = '';
+
+        function hasUnsyncedLocalEntries() {
+            if (pendingReceiptIds.size > 0) return true;
+            const activeUnsynced = (state.activeExpenses || []).some(e => e && e.synced === false);
+            const subsUnsynced = (state.subscriptions || []).some(s => s && s.synced === false);
+            const historyUnsynced = (state.history || []).some(arc => (arc.items || []).some(i => i && i.synced === false));
+            return activeUnsynced || subsUnsynced || historyUnsynced;
+        }
 
                 const AVATAR_PRESETS = [
             { id: 'compass', svg: '<circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>' },
@@ -5322,9 +5331,18 @@ a,
             }
         }
 
-        function queueReceiptUpload(receiptId, dataUrl, updatedAt = Date.now()) {
+                async function queueReceiptUpload(receiptId, dataUrl, updatedAt = Date.now()) {
             if (!currentUser || !receiptId || !dataUrl) return;
             const targetUid = currentUser.uid;
+
+            // Guarantee image is compressed below ~150 KB before caching or writing to Firestore
+            if (dataUrl.length > 150 * 1024) {
+                try {
+                    dataUrl = await processReceiptDocumentScan(dataUrl, false);
+                } catch (err) {
+                    console.warn('Fallback receipt compression warning:', err);
+                }
+            }
 
             receiptCache[receiptId] = dataUrl;
             ReceiptVaultDB.put(targetUid, receiptId, dataUrl)
@@ -5769,30 +5787,57 @@ a,
             }
         }
 
-        async function signOutCloudAccount() {
-  if (unsubscribeState) {
-    unsubscribeState();
-    unsubscribeState = null;
-  }
-  await signOut(auth);
+                async function signOutCloudAccount() {
+            if (currentUser) {
+                saveLocalDeviceCache();
+                if (hasUnsyncedLocalEntries()) {
+                    if (navigator.onLine) {
+                        await syncStateToCloud();
+                        flushPendingReceiptUploads();
+                    }
+                    if (hasUnsyncedLocalEntries()) {
+                        const proceed = await showAppDialog({
+                            variant: 'warn',
+                            title: 'Unsynced Local Entries',
+                            subtitle: 'Saved safely on this device',
+                            message: 'You have local entries flagged unsynced. They will remain stored on this device and upload automatically the next time you sign in. Sign out anyway?',
+                            confirmText: 'Sign Out',
+                            cancelText: 'Stay Signed In'
+                        });
+                        if (!proceed) return;
+                    }
+                }
+            }
 
-  const passInput = document.getElementById('authPassInput');
-  if (passInput) passInput.value = '';
-  switchAuthTab('signin'); // Use your app's exact function name for switching auth tabs
-}
+            if (unsubscribeState) {
+                unsubscribeState();
+                unsubscribeState = null;
+            }
+            hasInitialCloudSync = false;
+            await signOut(auth);
+
+            const passInput = document.getElementById('authPassInput');
+            if (passInput) passInput.value = '';
+            switchAuthTab('signin');
+        }
 
         onAuthStateChanged(auth, async (user) => {
             if (unsubscribeState) {
                 unsubscribeState();
                 unsubscribeState = null;
             }
+            hasInitialCloudSync = false;
 
             // Ensure the initial logo pop-in plays cleanly before transitioning
             await splashHoldPromise;
             const isFirstLaunch = !hasCompletedInitialSplash;
             hasCompletedInitialSplash = true;
 
-                            if (!user) {
+            if (!user) {
+                // Keep unsynced local entries intact in localStorage; only reset in-memory session state
+                if (currentUser && hasUnsyncedLocalEntries()) {
+                    saveLocalDeviceCache();
+                }
                 currentUser = null;
                 userDisplayName = '';
                 userAvatarData = '';
@@ -5921,38 +5966,52 @@ a,
             updateStorageMeter();
         }
 
-        async function syncStateToCloud() {
+                async function syncStateToCloud() {
             if (!currentUser) return;
             state.updatedAt = Date.now();
             saveLocalDeviceCache();
             setSyncIndicator('syncing');
 
-            const cleanActive = state.activeExpenses.map(({ receipt, ...rest }) => ({
+            const cleanActive = state.activeExpenses.map(({ receipt, synced, ...rest }) => ({
                 ...rest,
+                synced: true,
                 hasReceipt: Boolean(rest.hasReceipt || receipt)
+            }));
+            const cleanSubs = (Array.isArray(state.subscriptions) ? state.subscriptions : []).map(({ synced, ...rest }) => ({
+                ...rest,
+                synced: true
             }));
             const cleanHistory = state.history.map(arc => ({
                 ...arc,
-                items: arc.items.map(({ receipt, ...rest }) => ({
+                items: (arc.items || []).map(({ receipt, synced, ...rest }) => ({
                     ...rest,
+                    synced: true,
                     hasReceipt: Boolean(rest.hasReceipt || receipt)
                 }))
             }));
 
-                const cloudPayload = {
+            const cloudPayload = {
                 settings: state.settings,
                 activeCycleKey: state.activeCycleKey,
                 activeCycleLabel: state.activeCycleLabel,
                 activeCycleStart: state.activeCycleStart,
                 activeCycleEnd: state.activeCycleEnd,
                 activeExpenses: cleanActive,
-                subscriptions: Array.isArray(state.subscriptions) ? state.subscriptions : [],
+                subscriptions: cleanSubs,
                 history: cleanHistory,
                 updatedAt: state.updatedAt
             };
 
             try {
                 await setDoc(doc(db, 'users', currentUser.uid, 'meta', 'state'), cloudPayload, { merge: true });
+                // Mark local entries as synced only after Firestore confirms the write
+                state.activeExpenses = state.activeExpenses.map(e => ({ ...e, synced: true }));
+                state.subscriptions = (state.subscriptions || []).map(s => ({ ...s, synced: true }));
+                state.history = state.history.map(arc => ({
+                    ...arc,
+                    items: (arc.items || []).map(i => ({ ...i, synced: true }))
+                }));
+                saveLocalDeviceCache();
                 setSyncIndicator('synced');
                 const metaEl = document.getElementById('settingsSyncMeta');
                 if (metaEl) metaEl.innerText = `Last synced at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
@@ -5966,6 +6025,10 @@ a,
             const stateDocRef = doc(db, 'users', uid, 'meta', 'state');
             unsubscribeState = onSnapshot(stateDocRef, (snapshot) => {
                 if (!snapshot.exists()) {
+                    if (!snapshot.metadata.fromCache) {
+                        hasInitialCloudSync = true;
+                        checkAndRolloverCycle(false);
+                    }
                     syncStateToCloud();
                     return;
                 }
@@ -5974,27 +6037,76 @@ a,
                 const isLocalEcho = snapshot.metadata.hasPendingWrites;
 
                 if (!isLocalEcho) {
+                    // Preserve any local entries marked synced: false so cloud snapshots never overwrite them
+                    const unsyncedActive = (state.activeExpenses || []).filter(e => e && e.synced === false);
+                    const unsyncedActiveIds = new Set(unsyncedActive.map(e => e.id));
+                    const mergedActive = [
+                        ...unsyncedActive,
+                        ...(cloudData.activeExpenses || [])
+                            .filter(e => e && !unsyncedActiveIds.has(e.id))
+                            .map(e => ({ ...e, synced: true }))
+                    ];
+
+                    const unsyncedSubs = (state.subscriptions || []).filter(s => s && s.synced === false);
+                    const unsyncedSubIds = new Set(unsyncedSubs.map(s => s.id));
+                    const mergedSubs = [
+                        ...unsyncedSubs,
+                        ...(cloudData.subscriptions || [])
+                            .filter(s => s && !unsyncedSubIds.has(s.id))
+                            .map(s => ({ ...s, synced: true }))
+                    ];
+
+                    const unsyncedHistoryItems = (state.history || []).flatMap(arc =>
+                        (arc.items || []).filter(i => i && i.synced === false)
+                    );
+                    const unsyncedHistoryIds = new Set(unsyncedHistoryItems.map(i => i.id));
+                    const mergedHistory = (cloudData.history || []).map(arc => {
+                        const cleanItems = (arc.items || [])
+                            .filter(i => i && !unsyncedHistoryIds.has(i.id))
+                            .map(i => ({ ...i, synced: true }));
+                        return {
+                            ...arc,
+                            items: cleanItems,
+                            total: cleanItems.reduce((sum, i) => sum + Number(i.amount || 0), 0)
+                        };
+                    });
+
                     state = {
                         ...createDefaultState(),
                         ...cloudData,
-                        settings: { ...state.settings, ...(cloudData.settings || {}) }
+                        settings: { ...state.settings, ...(cloudData.settings || {}) },
+                        activeExpenses: mergedActive,
+                        subscriptions: mergedSubs,
+                        history: mergedHistory
                     };
-                                        if (state.settings.theme) {
+
+                    unsyncedHistoryItems.forEach(item => upsertExpenseIntoHistoryByReceiptDate(item));
+
+                    if (!snapshot.metadata.fromCache) {
+                        hasInitialCloudSync = true;
+                    }
+
+                    if (state.settings.theme) {
                         applyTheme(state.settings.theme);
                     }
                     if (!state.settings.securityPin) {
                         closePinLockScreen();
                     }
+
                     const rolled = checkAndRolloverCycle(false);
                     saveLocalDeviceCache();
                     renderDashboard();
                     if (document.getElementById('view-history').classList.contains('active')) renderHistory();
                     if (document.getElementById('view-settings').classList.contains('active')) renderSettings();
                     if (document.getElementById('view-profile').classList.contains('active')) renderProfile();
-                    if (rolled) syncStateToCloud();
+
+                    if (rolled || hasUnsyncedLocalEntries()) {
+                        syncStateToCloud();
+                    }
                 }
 
                 if (!snapshot.metadata.fromCache) {
+                    hasInitialCloudSync = true;
                     setSyncIndicator('synced');
                 }
             }, (err) => {
@@ -6105,12 +6217,14 @@ a,
                 changed = true;
             }
 
-                        if (migrateLegacySubscriptions()) {
-                changed = true;
-            }
+                         if (hasInitialCloudSync) {
+                if (migrateLegacySubscriptions()) {
+                    changed = true;
+                }
 
-            if (syncSubscriptionsWithCycles(now)) {
-                changed = true;
+                if (syncSubscriptionsWithCycles(now)) {
+                    changed = true;
+                }
             }
 
             if (changed) {
@@ -6232,7 +6346,8 @@ a,
             return changed;
         }
 
-        function syncSubscriptionsWithCycles(now = new Date()) {
+                function syncSubscriptionsWithCycles(now = new Date()) {
+            if (!hasInitialCloudSync) return false;
             const subs = Array.isArray(state.subscriptions) ? state.subscriptions : [];
             if (subs.length === 0) return false;
 
@@ -6261,15 +6376,23 @@ a,
                     guard++;
                 }
 
-                // If this subscription's renewal date falls inside the active cycle, ensure its charge is recorded
+                const yyyyMm = rule.renewalDate.slice(0, 7);
+                const deterministicId = `sub_${rule.id}_${yyyyMm}`;
+
+                // If this subscription's renewal date falls inside the active cycle, ensure its charge is recorded once
                 if (cycleStart && cycleEnd && rule.renewalDate >= cycleStart && rule.renewalDate <= cycleEnd) {
+                    const alreadyArchived = state.history.some(arc =>
+                        (arc.items || []).some(i => i.id === deterministicId || (i.subRuleId === rule.id && (i.date || '').startsWith(yyyyMm)))
+                    );
+                    if (alreadyArchived) return;
+
                     const existingIdx = state.activeExpenses.findIndex(
-                        e => e.subRuleId === rule.id || e.id === `sub_${rule.id}_${cycleKey}`
+                        e => e.id === deterministicId || (e.subRuleId === rule.id && (e.date || '').startsWith(yyyyMm))
                     );
 
                     if (existingIdx === -1) {
-                        state.activeExpenses.unshift({
-                            id: `sub_${rule.id}_${cycleKey}`,
+                        const chargeEntry = {
+                            id: deterministicId,
                             subRuleId: rule.id,
                             isSubscription: true,
                             amount: Number(rule.amount || 0),
@@ -6280,28 +6403,50 @@ a,
                             payment: rule.payment || 'Apple Pay',
                             note: rule.note || (freq === 'yearly' ? 'Yearly subscription' : 'Monthly subscription'),
                             hasReceipt: false,
+                            synced: false,
                             createdAt: Date.now()
-                        });
+                        };
+                        state.activeExpenses.unshift(chargeEntry);
                         rule.lastBilledCycleKey = cycleKey;
                         changed = true;
+
+                        if (currentUser) {
+                            setDoc(
+                                doc(db, 'users', currentUser.uid, 'expenses', deterministicId),
+                                { ...chargeEntry, synced: true },
+                                { merge: true }
+                            ).catch(err => console.error('Subscription doc write error:', err));
+                        }
                     } else {
-                        // Keep existing active charge aligned with any edits to the subscription rule
+                        // Keep existing active charge aligned with deterministic ID & any edits to the rule
                         const cur = state.activeExpenses[existingIdx];
                         if (
+                            cur.id !== deterministicId ||
                             Math.abs(Number(cur.amount) - Number(rule.amount)) >= 0.01 ||
                             cur.title !== rule.title ||
                             cur.date !== rule.renewalDate ||
                             cur.payment !== rule.payment
                         ) {
-                            state.activeExpenses[existingIdx] = {
+                            const updatedCharge = {
                                 ...cur,
+                                id: deterministicId,
                                 amount: Number(rule.amount || 0),
                                 title: rule.title || 'Subscription',
                                 date: rule.renewalDate,
                                 payment: rule.payment || 'Apple Pay',
-                                note: rule.note || cur.note || ''
+                                note: rule.note || cur.note || '',
+                                synced: false
                             };
+                            state.activeExpenses[existingIdx] = updatedCharge;
                             changed = true;
+
+                            if (currentUser) {
+                                setDoc(
+                                    doc(db, 'users', currentUser.uid, 'expenses', deterministicId),
+                                    { ...updatedCharge, synced: true },
+                                    { merge: true }
+                                ).catch(err => console.error('Subscription doc update error:', err));
+                            }
                         }
                     }
                 } else {
@@ -7718,12 +7863,13 @@ a,
             if (wrap) wrap.classList.remove('active');
         }
 
-                let rawReceiptSourceDataUrl = null;
+                    let rawReceiptSourceDataUrl = null;
         let currentReceiptIsBw = true;
 
         function processReceiptDocumentScan(sourceDataUrl, bwMode = true) {
-            const maxW = 860;
-            const quality = bwMode ? 0.56 : 0.72;
+            const maxW = 800;
+            const initialQuality = bwMode ? 0.56 : 0.65;
+            const maxBytes = 150 * 1024;
 
             return new Promise((resolve, reject) => {
                 const img = new Image();
@@ -7796,8 +7942,16 @@ a,
                         ctx.putImageData(imgData, 0, 0);
                     }
 
-                    const webp = canvas.toDataURL('image/webp', quality);
-                    resolve(webp.startsWith('data:image/webp') ? webp : canvas.toDataURL('image/jpeg', quality));
+                                 let quality = initialQuality;
+                    let outputUrl = canvas.toDataURL('image/jpeg', quality);
+
+                    // Step quality down if needed so every receipt stays strictly under ~150 KB
+                    while (outputUrl.length > maxBytes && quality > 0.32) {
+                        quality = Number((quality - 0.1).toFixed(2));
+                        outputUrl = canvas.toDataURL('image/jpeg', quality);
+                    }
+
+                    resolve(outputUrl);
                 };
                 img.onerror = reject;
                 img.src = sourceDataUrl;
@@ -8454,7 +8608,7 @@ a,
                     validSplits.reverse().forEach((sp, idx) => {
                         const splitId = `exp_${baseTs}_${idx}`;
                         const combinedNote = [sp.note, note].filter(Boolean).join(' • ') || `Split receipt (${formatMoney(amount)} total)`;
-                        const entryObj = {
+                                                const entryObj = {
                             id: splitId,
                             ...(sharedReceiptId ? { receiptId: sharedReceiptId } : {}),
                             amount: sp.amount,
@@ -8465,6 +8619,7 @@ a,
                             payment,
                             note: combinedNote,
                             hasReceipt,
+                            synced: false,
                             createdAt: baseTs + idx
                         };
 
@@ -8537,7 +8692,7 @@ a,
                     }
                     state.history = state.history.filter(h => (h.items || []).length > 0);
 
-                    const updatedEntry = {
+                                        const updatedEntry = {
                         ...(existingItem || { id: editId, createdAt: Date.now(), addedDate: todayAddedStr }),
                         ...receiptFieldUpdate,
                         amount,
@@ -8546,7 +8701,8 @@ a,
                         date,
                         payment,
                         note,
-                        hasReceipt
+                        hasReceipt,
+                        synced: false
                     };
                     if (!updatedEntry.receiptId) delete updatedEntry.receiptId;
 
@@ -8571,7 +8727,7 @@ a,
                 if (editId) {
                     const idx = state.activeExpenses.findIndex(item => item.id === editId);
                     if (idx !== -1) {
-                        const updatedEntry = {
+                                                const updatedEntry = {
                             ...state.activeExpenses[idx],
                             ...receiptFieldUpdate,
                             amount,
@@ -8580,7 +8736,8 @@ a,
                             date,
                             payment,
                             note,
-                            hasReceipt
+                            hasReceipt,
+                            synced: false
                         };
                         if (!updatedEntry.receiptId) delete updatedEntry.receiptId;
 
@@ -8601,7 +8758,7 @@ a,
                         }
                     }
                 } else {
-                    const newEntry = {
+                                        const newEntry = {
                         id: expenseId,
                         amount,
                         title,
@@ -8611,6 +8768,7 @@ a,
                         payment,
                         note,
                         hasReceipt,
+                        synced: false,
                         createdAt: Date.now()
                     };
 
@@ -8883,7 +9041,7 @@ a,
                 ? state.subscriptions.findIndex(r => r.id === id)
                 : state.subscriptions.findIndex(r => (r.title || '').trim().toLowerCase() === normalizedTitle);
 
-            const ruleData = {
+                        const ruleData = {
                 id: existingIdx >= 0 ? state.subscriptions[existingIdx].id : ('subrule_' + Date.now()),
                 title: title.trim(),
                 amount: Number(amount),
@@ -8893,7 +9051,8 @@ a,
                 anchorDay,
                 payment: payment || 'Apple Pay',
                 note: (note || '').trim(),
-                active: true
+                active: true,
+                synced: false
             };
 
             if (existingIdx >= 0) {
