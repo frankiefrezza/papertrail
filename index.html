@@ -7523,7 +7523,7 @@ a,
             await signOutCloudAccount();
         }
 
-        document.addEventListener('keydown', (e) => {
+                document.addEventListener('keydown', (e) => {
             const pinOverlay = document.getElementById('pinLockOverlay');
             if (!pinOverlay || !pinOverlay.classList.contains('open')) return;
             if (document.getElementById('appDialogModal').classList.contains('open')) return;
@@ -7537,6 +7537,20 @@ a,
             } else if (e.key === 'Enter') {
                 e.preventDefault();
                 submitPinEntry();
+            }
+        });
+
+        let isPickingReceipt = false;
+
+        // Locks immediately the moment you swipe home or switch apps
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) {
+                if (!isPickingReceipt && currentUser && state.settings.securityPin) {
+                    openPinLockScreen();
+                }
+            } else {
+                // Resets as soon as you return from the camera/photos (even if you tap Cancel)
+                isPickingReceipt = false;
             }
         });
 
@@ -7934,8 +7948,9 @@ a,
             return ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
         }
 
-        async function triggerCameraScan() {
+                async function triggerCameraScan() {
             if (isMobileOrTouchDevice()) {
+                isPickingReceipt = true;
                 document.getElementById('cameraInput').click();
                 return;
             }
@@ -7957,13 +7972,16 @@ a,
                 }
             }
 
+            isPickingReceipt = true;
             document.getElementById('cameraInput').click();
         }
 
         function triggerGalleryUpload() {
             stopCameraStream();
+            isPickingReceipt = true;
             document.getElementById('galleryInput').click();
         }
+
 
         function stopCameraStream() {
             if (activeCameraStream) {
