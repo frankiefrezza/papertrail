@@ -1138,13 +1138,16 @@ a,
             flex-shrink: 0;
         }
 
-        /* --- Dedicated Recurring Subscriptions Section --- */
+               /* --- Dedicated Recurring Subscriptions Section --- */
         .subs-section {
-            margin-bottom: 18px;
+            margin-top: 22px;
+            margin-bottom: 0;
         }
 
         .subs-section .section-header {
             margin-top: 0;
+            gap: 8px;
+            flex-wrap: nowrap;
         }
 
         .subs-title-group {
@@ -1152,6 +1155,13 @@ a,
             align-items: center;
             gap: 8px;
             min-width: 0;
+            flex-wrap: nowrap;
+        }
+
+        .subs-section .section-title,
+        .subs-section .text-action {
+            white-space: nowrap;
+            flex-shrink: 0;
         }
 
         .subs-summary-pill {
@@ -2054,37 +2064,68 @@ a,
             border-color: rgba(224, 82, 104, 0.4);
         }
 
-        .history-cat-summary {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 6px;
+                .history-cat-summary {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 7px;
             padding: 0 0 12px;
             margin-bottom: 6px;
             border-bottom: 1px solid var(--border);
         }
 
+        @media (min-width: 640px) {
+            .history-cat-summary {
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+            }
+        }
+
         .history-cat-pill {
-            display: inline-flex;
+            display: flex;
             align-items: center;
+            justify-content: space-between;
             gap: 6px;
+            min-width: 0;
             background: var(--bg-card);
             border: 1px solid var(--border);
-            border-radius: 999px;
-            padding: 5px 10px;
+            border-radius: var(--radius-sm);
+            padding: 7px 10px;
             font-size: 11.5px;
             color: var(--text-main);
+        }
+
+        .history-cat-pill-left {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            min-width: 0;
+            flex: 1;
+        }
+
+        .history-cat-pill-name {
+            font-weight: 600;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .history-cat-pill-pct {
+            color: var(--text-muted);
+            font-size: 10.5px;
+            flex-shrink: 0;
         }
 
         .history-cat-pill-icon {
             display: inline-flex;
             align-items: center;
             color: var(--cyan);
+            flex-shrink: 0;
         }
 
         .history-cat-pill-amt {
             font-family: 'JetBrains Mono', monospace;
             font-weight: 700;
             color: var(--mint);
+            flex-shrink: 0;
         }
 
         .history-mini-item {
@@ -3920,26 +3961,14 @@ a,
                         </div>
                     </div>
 
-                                        <!-- Right / Main Feed Column -->
+                                                             <!-- Right / Main Feed Column -->
                     <div class="dashboard-feed-col">
-                        <!-- Dedicated Recurring Subscriptions Section -->
-                        <div class="subs-section" id="subscriptionsSection">
-                            <div class="section-header">
-                                <div class="subs-title-group">
-                                    <span class="section-title">Recurring Subscriptions</span>
-                                    <span class="subs-summary-pill" id="subsSummaryPill">$0.00/mo</span>
-                                </div>
-                                <button type="button" class="text-action" onclick="openSubscriptionModal()">+ Add Sub</button>
-                            </div>
-                            <div class="subs-list" id="subscriptionsList"></div>
-                        </div>
-
                         <div class="section-header">
                             <span class="section-title">Active Expenses</span>
                             <span style="font-size:11px; color:var(--text-muted);" id="cycleCountdown"></span>
                         </div>
 
-                                                    <div class="trail-controls-row">
+                        <div class="trail-controls-row">
                             <div class="search-wrap">
                                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                                     <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 103.5 10.5a7.5 7.5 0 0013.15 6.15z"/>
@@ -3947,7 +3976,7 @@ a,
                                 <input type="text" id="searchInput" class="search-input" placeholder="Search merchant, category, payment, or note..." oninput="renderDashboard()">
                             </div>
 
-                                                             <div class="trail-pills-bar" aria-label="Receipt Filter and Sort">
+                            <div class="trail-pills-bar" aria-label="Receipt Filter and Sort">
                                 <div class="pill-group" role="group" aria-label="Filter by receipt">
                                     <button type="button" class="filter-sort-pill active" data-receipt-filter="all" onclick="setReceiptFilter('all')">All</button>
                                     <button type="button" class="filter-sort-pill warn-pill" data-receipt-filter="missing" onclick="setReceiptFilter('missing')">Missing</button>
@@ -3988,6 +4017,18 @@ a,
                         </div>
 
                         <div class="expense-list" id="activeExpenseList"></div>
+
+                        <!-- Dedicated Recurring Subscriptions Section -->
+                        <div class="subs-section" id="subscriptionsSection">
+                            <div class="section-header">
+                                <div class="subs-title-group">
+                                    <span class="section-title">Recurring Subs</span>
+                                    <span class="subs-summary-pill" id="subsSummaryPill">$0.00/mo</span>
+                                </div>
+                                <button type="button" class="text-action" onclick="openSubscriptionModal()">+ Add Sub</button>
+                            </div>
+                            <div class="subs-list" id="subscriptionsList"></div>
+                        </div>
                     </div>
                 </div>
             </main>
@@ -6308,6 +6349,21 @@ a,
                 }
             });
 
+                        // Deduplicate rules by normalized title if duplicates ever existed
+            const seenRuleTitles = new Set();
+            const uniqueSubs = [];
+            state.subscriptions.forEach(rule => {
+                if (!rule) return;
+                const key = (rule.title || '').trim().toLowerCase();
+                if (key && seenRuleTitles.has(key)) {
+                    changed = true;
+                    return;
+                }
+                if (key) seenRuleTitles.add(key);
+                uniqueSubs.push(rule);
+            });
+            state.subscriptions = uniqueSubs;
+
             // 2. Tag any existing active Subscription entries so they separate into the Subscriptions panel
             state.activeExpenses.forEach(item => {
                 if (!isSubscriptionEntry(item)) return;
@@ -6346,16 +6402,60 @@ a,
             return changed;
         }
 
-                function syncSubscriptionsWithCycles(now = new Date()) {
+        function syncSubscriptionsWithCycles(now = new Date()) {
             if (!hasInitialCloudSync) return false;
             const subs = Array.isArray(state.subscriptions) ? state.subscriptions : [];
-            if (subs.length === 0) return false;
-
             const todayStr = toLocalDateStr(now);
             const cycleStart = state.activeCycleStart;
             const cycleEnd = state.activeCycleEnd;
             const cycleKey = state.activeCycleKey;
             let changed = false;
+
+            // Clean up stale prior-cycle subscription entries and duplicate subscription entries in activeExpenses
+            const seenSubKeys = new Set();
+            const cleanedActive = [];
+            const duplicateDocIds = [];
+
+            state.activeExpenses.forEach(item => {
+                if (!isSubscriptionEntry(item)) {
+                    cleanedActive.push(item);
+                    return;
+                }
+
+                // If a subscription entry is from before the current active cycle, archive it cleanly
+                if (cycleStart && item.date && item.date < cycleStart) {
+                    const alreadyInHistory = state.history.some(arc =>
+                        (arc.items || []).some(h => h.id === item.id)
+                    );
+                    if (!alreadyInHistory) {
+                        upsertExpenseIntoHistoryByReceiptDate({ ...item, synced: false });
+                    }
+                    changed = true;
+                    return;
+                }
+
+                const dedupeKey = item.subRuleId || (item.title || '').trim().toLowerCase();
+                if (dedupeKey && seenSubKeys.has(dedupeKey)) {
+                    duplicateDocIds.push(item.id);
+                    changed = true;
+                    return;
+                }
+                if (dedupeKey) seenSubKeys.add(dedupeKey);
+                cleanedActive.push(item);
+            });
+
+            if (cleanedActive.length !== state.activeExpenses.length) {
+                state.activeExpenses = cleanedActive;
+                if (currentUser) {
+                    duplicateDocIds.forEach(dupId => {
+                        if (dupId) {
+                            deleteDoc(doc(db, 'users', currentUser.uid, 'expenses', dupId)).catch(() => {});
+                        }
+                    });
+                }
+            }
+
+            if (subs.length === 0) return changed;
 
             subs.forEach(rule => {
                 if (!rule || rule.active === false) return;
@@ -6584,7 +6684,17 @@ a,
             document.getElementById('activeCycleDates').innerText = state.activeCycleLabel;
             document.getElementById('cycleCountdown').innerText = getDaysRemainingInCycle(state.activeCycleEnd);
 
-                        const expenses = [...state.activeExpenses].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
+                        const seenRenderSubKeys = new Set();
+            const expenses = [...state.activeExpenses]
+                .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt)
+                .filter(e => {
+                    if (!isSubscriptionEntry(e)) return true;
+                    const key = e.subRuleId || (e.title || '').trim().toLowerCase();
+                    if (!key) return true;
+                    if (seenRenderSubKeys.has(key)) return false;
+                    seenRenderSubKeys.add(key);
+                    return true;
+                });
             const singularExpenses = expenses.filter(e => !isSubscriptionEntry(e));
             const total = expenses.reduce((sum, e) => sum + Number(e.amount), 0);
             const receiptCount = expenses.filter(e => itemHasReceipt(e)).length;
@@ -6782,14 +6892,14 @@ a,
                 }
             }
 
-                        const listEl = document.getElementById('activeExpenseList');
+                                    const listEl = document.getElementById('activeExpenseList');
             if (filtered.length === 0) {
                 listEl.innerHTML = `
                     <div class="empty-state">
                         <div class="empty-state-icon">${UI_SVGS.receiptEmpty}</div>
                         <h3>${singularExpenses.length === 0 ? 'No singular expenses logged this cycle' : 'No matching expenses'}</h3>
                         <p>${singularExpenses.length === 0
-                            ? 'Recurring subscriptions appear in their own section above. Tap "Log Expense" to add a purchase.'
+                            ? 'Recurring subs appear in their own section below. Tap "Log Expense" to add a purchase.'
                             : 'Try clearing your search or category filter.'}</p>
                     </div>
                 `;
@@ -7001,20 +7111,23 @@ a,
                         catTotals[cat] = (catTotals[cat] || 0) + Number(i.amount || 0);
                     });
 
-                    const sortedCats = Object.entries(catTotals).sort((a, b) => b[1] - a[1]);
+                                        const sortedCats = Object.entries(catTotals).sort((a, b) => b[1] - a[1]);
                     const catSummaryHtml = sortedCats.length > 0
                         ? `<div class="history-cat-summary">${sortedCats.map(([cat, amt]) => {
                             const pct = mGroup.total > 0 ? Math.round((amt / mGroup.total) * 100) : 0;
                             return `
-                                <span class="history-cat-pill">
-                                    <span class="history-cat-pill-icon">${getCategorySvg(cat, 13)}</span>
-                                    <span>${escapeHtml(cat)}</span>
-                                    <span style="color:var(--text-muted); font-size:10.5px;">${pct}%</span>
+                                <div class="history-cat-pill" title="${escapeAttr(cat)} (${pct}%)">
+                                    <div class="history-cat-pill-left">
+                                        <span class="history-cat-pill-icon">${getCategorySvg(cat, 13)}</span>
+                                        <span class="history-cat-pill-name">${escapeHtml(cat)}</span>
+                                        <span class="history-cat-pill-pct">${pct}%</span>
+                                    </div>
                                     <span class="history-cat-pill-amt">${formatMoney(amt)}</span>
-                                </span>
+                                </div>
                             `;
                         }).join('')}</div>`
                         : '';
+
 
                     return `
                         <div class="history-month-card">
