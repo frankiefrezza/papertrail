@@ -16,7 +16,8 @@
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+        <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js" defer></script>
 
     <script>
         // Apply saved theme immediately before first paint to prevent flash
@@ -3910,7 +3911,10 @@ a,
                                     <div class="hero-label" id="activeCycleBadge">Current Monthly Trail</div>
                                     <div class="hero-dates" id="activeCycleDates">Nov 1 – Nov 30, 2026</div>
                                 </div>
-                                <button class="text-action" onclick="exportCSV('active')">Export CSV</button>
+                                                                <div style="display:inline-flex; gap:10px; align-items:center;">
+                                    <button class="text-action mint" onclick="exportMonthExcel('active')">Export .xlsx</button>
+                                    <button class="text-action" onclick="exportCSV('active')">CSV</button>
+                                </div>
                             </div>
 
                             <div class="hero-amount" id="heroTotal">$0.00</div>
@@ -7596,7 +7600,9 @@ return String(b.date || '').localeCompare(String(a.date || '')) ||
               <span style="font-size:11px; color:var(--text-muted); text-transform:uppercase; font-weight:700;">Month Actions</span>
               <div class="history-toolbar-actions">
                 <button type="button" class="text-action mint" onclick="restoreArchivedMonth('${escapeJsAttr(mGroup.ym)}')">Restore to Active</button>
-                <button type="button" class="text-action" onclick="exportCSV('ym_${escapeJsAttr(mGroup.ym)}')">Export CSV</button>
+                                <button type="button" class="text-action mint" onclick="exportMonthExcel('ym_${escapeJsAttr(mGroup.ym)}')">Export .xlsx</button>
+                <button type="button" class="text-action" onclick="exportCSV('ym_${escapeJsAttr(mGroup.ym)}')">CSV</button>
+                <button type="button" class="text-action danger" onclick="purgeMonthReceiptPhotos('ym_${escapeJsAttr(mGroup.ym)}')">Clear Photos</button>
                 <button type="button" class="text-action danger" onclick="deleteArchivedMonth('${escapeJsAttr(mGroup.ym)}')">Delete Month</button>
               </div>
             </div>
@@ -10655,12 +10661,267 @@ return String(str ?? '')
             }
         }
 
+                        async function exportMonthExcel(scope = 'active') {
+            if (typeof ExcelJS === 'undefined') {
+                await showAppDialog({
+                    variant: 'warn',
+                    title: 'Excel Library Loading',
+                    subtitle: 'Please try again',
+                    message: 'The spreadsheet exporter is still loading. Make sure you are online, wait a second, and tap Export .xlsx again.',
+                    confirmText: 'OK'
+                });
+                return;
+            }
+
+            let items = [];
+            let periodLabel = state.activeCycleLabel || 'Active Cycle';
+            let filename = `PaperTrail_${state.activeCycleKey || 'active'}.xlsx`;
+
+            if (scope === 'active') {
+                items = [...state.activeExpenses];
+            } else if (scope.startsWith('ym_')) {
+                const targetYm = scope.slice(3);
+                state.history.forEach(arc => {
+                    (arc.items || []).forEach(e => {
+                        if (e.date && e.date.startsWith(targetYm)) items.push(e);
+                    });
+                });
+                periodLabel = targetYm;
+                filename = `PaperTrail_${targetYm}.xlsx`;
+            }
+
+            if (items.length === 0) {
+                await showAppDialog({
+                    variant: 'info',
+                    title: 'Nothing to Export',
+                    subtitle: 'No entries found',
+                    message: 'There are no expenses in this period to export.',
+                    confirmText: 'Got It'
+                });
+                return;
+            }
+
+            items.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')) || (a.createdAt || 0) - (b.createdAt || 0));
+
+            const wb = new ExcelJS.Workbook();
+            wb.creator = 'PaperTrail';
+            wb.created = new Date();
+
+            // ---- Sheet 1: Summary ----
+            const totalSpent = items.reduce((s, e) => s + Number(e.amount || 0), 0);
+            const receiptTotalCount = items.filter(e => itemHasReceipt(e)).length;
+
+            const sumSheet = wb.addWorksheet('Summary', { views: [{ showGridLines: true }] });
+            sumSheet.columns = [
+                { width: 28 },
+                { width: 14 },
+                { width: 16 },
+                { width: 14 }
+            ];
+
+            sumSheet.mergeCells('A1:D1');
+            const titleCell = sumSheet.getCell('A1');
+            titleCell.value = `PaperTrail Report — ${periodLabel}`;
+            titleCell.font = { size: 16, bold: true, color: { argb: 'FFFFFFFF' } };
+            titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF2E8B6E' } };
+            titleCell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+            sumSheet.getRow(1).height = 34;
+
+            sumSheet.addRow(['Total Spent', totalSpent, 'Entries', items.length]);
+            sumSheet.addRow(['Receipts Attached', receiptTotalCount, 'Exported On', toLocalDateStr(new Date())]);
+            sumSheet.getCell('B2').numFmt = '$#,##0.00';
+            ['A2', 'C2', 'A3', 'C3'].forEach(ref => { sumSheet.getCell(ref).font = { bold: true }; });
+            sumSheet.addRow([]);
+
+            const catHeader = sumSheet.addRow(['Category', 'Entries', 'Total', '% Share']);
+            catHeader.eachCell(cell => {
+                cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+                cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F2937' } };
+                cell.alignment = { vertical: 'middle' };
+            });
+
+            const catMap = new Map();
+            items.forEach(e => {
+                const c = e.category || 'Other';
+                const prev = catMap.get(c) || { count: 0, total: 0 };
+                prev.count += 1;
+                prev.total += Number(e.amount || 0);
+                catMap.set(c, prev);
+            });
+
+            Array.from(catMap.entries())
+                .sort((a, b) => b[1].total - a[1].total)
+                .forEach(([cat, stats]) => {
+                    const row = sumSheet.addRow([cat, stats.count, stats.total, totalSpent > 0 ? stats.total / totalSpent : 0]);
+                    row.getCell(3).numFmt = '$#,##0.00';
+                    row.getCell(4).numFmt = '0.0%';
+                });
+
+            // ---- Sheet 2: Expenses & Receipts ----
+            const ws = wb.addWorksheet('Expenses & Receipts', {
+                views: [{ state: 'frozen', ySplit: 1 }]
+            });
+            ws.columns = [
+                { header: 'Date', key: 'date', width: 13 },
+                { header: 'Merchant', key: 'merchant', width: 26 },
+                { header: 'Category', key: 'category', width: 18 },
+                { header: 'Amount', key: 'amount', width: 13 },
+                { header: 'Payment Method', key: 'payment', width: 18 },
+                { header: 'Note', key: 'note', width: 32 },
+                { header: 'Receipt Photo', key: 'receipt', width: 26 }
+            ];
+
+            const hdr = ws.getRow(1);
+            hdr.height = 24;
+            hdr.eachCell(cell => {
+                cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+                cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F2937' } };
+                cell.alignment = { vertical: 'middle', horizontal: 'left' };
+            });
+
+            for (let i = 0; i < items.length; i++) {
+                const item = items[i];
+                const rowIdx = i + 2;
+                const row = ws.addRow({
+                    date: item.date || '',
+                    merchant: item.title || '',
+                    category: item.category || 'Other',
+                    amount: Number(item.amount || 0),
+                    payment: item.payment || '',
+                    note: item.note || '',
+                    receipt: ''
+                });
+
+                row.getCell('amount').numFmt = '$#,##0.00';
+                row.alignment = { vertical: 'middle', wrapText: true };
+
+                if (i % 2 === 1) {
+                    row.eachCell(cell => {
+                        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3F5F8' } };
+                    });
+                }
+
+                if (itemHasReceipt(item)) {
+                    const dataUrl = await fetchReceiptDataUrl(getReceiptStorageId(item), item.receipt);
+                    if (dataUrl && dataUrl.startsWith('data:image/')) {
+                        const isPng = dataUrl.startsWith('data:image/png');
+                        const base64 = dataUrl.split(',')[1];
+                        if (base64) {
+                            const imageId = wb.addImage({
+                                base64,
+                                extension: isPng ? 'png' : 'jpeg'
+                            });
+                            row.height = 115;
+                            ws.addImage(imageId, {
+                                tl: { col: 6.08, row: rowIdx - 0.92 },
+                                ext: { width: 150, height: 140 }
+                            });
+                        }
+                    } else {
+                        row.getCell('receipt').value = 'Unavailable offline';
+                    }
+                } else {
+                    row.height = 20;
+                    row.getCell('receipt').value = '—';
+                }
+            }
+
+            // Total Row with live Excel formula
+            const lastDataRow = items.length + 1;
+            const totalRow = ws.addRow({
+                date: '',
+                merchant: 'TOTAL',
+                category: `${items.length} entries`,
+                amount: { formula: `SUM(D2:D${lastDataRow})`, result: totalSpent },
+                payment: '',
+                note: '',
+                receipt: ''
+            });
+            totalRow.height = 24;
+            totalRow.eachCell(cell => {
+                cell.font = { bold: true };
+                cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE6F4EF' } };
+            });
+            totalRow.getCell('amount').numFmt = '$#,##0.00';
+
+            const buffer = await wb.xlsx.writeBuffer();
+            const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1500);
+        }
+
+        async function purgeMonthReceiptPhotos(scope) {
+            if (!currentUser || !scope.startsWith('ym_')) return;
+            const targetYm = scope.slice(3);
+
+            const targetItems = [];
+            state.history.forEach(arc => {
+                (arc.items || []).forEach(e => {
+                    if (e.date && e.date.startsWith(targetYm) && itemHasReceipt(e)) {
+                        targetItems.push(e);
+                    }
+                });
+            });
+
+            if (targetItems.length === 0) {
+                await showAppDialog({
+                    variant: 'info',
+                    title: 'No Receipt Photos',
+                    subtitle: targetYm,
+                    message: 'This month has no attached receipt photos left to clear.',
+                    confirmText: 'OK'
+                });
+                return;
+            }
+
+            const confirmed = await showAppDialog({
+                variant: 'warn',
+                title: `Clear ${targetItems.length} Photos (${targetYm})?`,
+                subtitle: 'Keeps all expense text & totals',
+                message: `Make sure you already exported ${targetYm} as .xlsx first! This deletes ONLY the receipt images from Firebase and this device while keeping every expense row, date, merchant, and amount intact.`,
+                confirmText: 'Clear Photos Only',
+                cancelText: 'Cancel'
+            });
+            if (!confirmed) return;
+
+            const receiptIds = new Set(targetItems.map(e => getReceiptStorageId(e)).filter(Boolean));
+            targetItems.forEach(e => {
+                e.hasReceipt = false;
+                delete e.receiptId;
+                delete e.receipt;
+                e.updatedAt = Date.now();
+                e.synced = false;
+            });
+
+            receiptIds.forEach(id => cleanupOrphanedReceipt(id));
+            renderHistory();
+            renderProfile();
+            updateStorageMeter();
+            await syncStateToCloud();
+
+            await showAppDialog({
+                variant: 'success',
+                title: 'Receipt Photos Cleared',
+                subtitle: 'Expense text kept safe',
+                message: `Removed ${receiptIds.size} receipt photos for ${targetYm}. All dollar amounts and entries remain in History.`,
+                confirmText: 'Done'
+            });
+        }
+
                 // Expose functions to global window for HTML inline handlers
         Object.assign(window, {
             resolveAppDialog,
             switchView,
             dismissRolloverBanner,
             exportCSV,
+            exportMonthExcel,
+            purgeMonthReceiptPhotos,
             setDashboardSort,
             toggleSortMenu,
             setReceiptFilter,
