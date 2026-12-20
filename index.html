@@ -4167,8 +4167,9 @@ a,
                             <div class="storage-bar">
                                 <div class="storage-fill" id="storageFill"></div>
                             </div>
-                            <div class="btn-row" style="margin-top:12px;">
+                                <div class="btn-row" style="margin-top:12px;">
                                 <button type="button" class="btn-secondary" onclick="clearLocalPhotoCache()">Clear Photo Cache</button>
+                                <button type="button" class="btn-secondary" id="recoverReceiptsBtn" onclick="recoverOrphanedCloudReceipts()">Recover Cloud Receipts</button>
                             </div>
                             <div style="margin-top:14px; padding:10px 12px; border-radius:var(--radius-sm); background:rgba(224, 82, 104, 0.08); border:1px solid rgba(224, 82, 104, 0.28); font-size:12px; line-height:1.45; color:var(--danger-text);">
                                 <strong>Warning:</strong> Resetting permanently erases all active expenses, archived history, and receipt photos from <strong>both</strong> this device and your Firebase cloud vault.
@@ -4218,7 +4219,7 @@ a,
                                     </svg>
                                     <span id="toggleAvatarPickerLabel">Icon ▾</span>
                                 </button>
-                                <button type="button" class="avatar-action-pill" onclick="document.getElementById('avatarFileInput').click()">
+                                                <button type="button" class="avatar-action-pill" onclick="window.setPickingReceipt(true); document.getElementById('avatarFileInput').click()">
                                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
                                         <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
                                     </svg>
@@ -4779,7 +4780,9 @@ a,
             getDoc,
             setDoc,
             deleteDoc,
-            onSnapshot
+            onSnapshot,
+            collection,
+            getDocs
         } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
 
         // Firebase configuration (papertrail-c5abf)
@@ -4897,28 +4900,35 @@ a,
             return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
         }
 
-                function createDefaultState() {
-            return {
-                settings: {
-                    cycleMode: 'monthly',
-                    weekStartsOn: 0,
-                    budgetTarget: 0,
-                    theme: localStorage.getItem('papertrail_theme') || 'dark',
-                    customCategories: [],
-                    bwScan: true,
-                    localOnlyReceipts: false,
-                    securityPin: ''
-                },
-                activeCycleKey: '',
-                activeCycleLabel: '',
-                activeCycleStart: '',
-                activeCycleEnd: '',
-                activeExpenses: [],
-                subscriptions: [],
-                history: [],
-                updatedAt: 0
-            };
-        }
+            function createDefaultState() {
+return {
+settings: {
+cycleMode: 'monthly',
+weekStartsOn: 0,
+budgetTarget: 0,
+theme: localStorage.getItem('papertrail_theme') || 'dark',
+customCategories: [],
+bwScan: true,
+localOnlyReceipts: false,
+securityPin: '',
+securityPinHash: '',
+securityPinSalt: '',
+securityPinLength: 0
+},
+activeCycleKey: '',
+activeCycleLabel: '',
+activeCycleStart: '',
+activeCycleEnd: '',
+activeExpenses: [],
+subscriptions: [],
+history: [],
+deletedIds: {},
+movedItems: {},
+clearedAt: 0,
+updatedAt: 0
+};
+}
+
 
                 let currentUser = null;
         let unsubscribeState = null;
@@ -4929,12 +4939,139 @@ a,
         let userDisplayName = '';
         let userAvatarData = '';
 
-        function hasUnsyncedLocalEntries() {
-            if (pendingReceiptIds.size > 0) return true;
+                // Tracks every item confirmed on the server so bugs cannot silently erase them
+        const lastConfirmedCloudState = {
+            active: new Map(),
+            history: new Map(),
+            historyMeta: new Map(),
+            loaded: false
+        };
+
+        function snapshotConfirmedCloudItems(activeList, historyList) {
+            lastConfirmedCloudState.active.clear();
+            lastConfirmedCloudState.history.clear();
+            lastConfirmedCloudState.historyMeta.clear();
+
+            (activeList || []).forEach(e => {
+                if (e && e.id) lastConfirmedCloudState.active.set(e.id, { ...e });
+            });
+            (historyList || []).forEach(arc => {
+                if (!arc || !arc.id) return;
+                const { items, ...arcMeta } = arc;
+                lastConfirmedCloudState.historyMeta.set(arc.id, arcMeta);
+                (items || []).forEach(i => {
+                    if (i && i.id) lastConfirmedCloudState.history.set(i.id, { arcId: arc.id, item: { ...i } });
+                });
+            });
+            lastConfirmedCloudState.loaded = true;
+        }
+
+                function wasExplicitlyCleared(item, clearedAt) {
+            const cAt = Number(clearedAt || 0);
+            const created = Number(item?.createdAt || 0);
+            return cAt > 0 && created > 0 && created <= cAt;
+        }
+
+        function hasUnsyncedStateEntries() {
             const activeUnsynced = (state.activeExpenses || []).some(e => e && e.synced === false);
             const subsUnsynced = (state.subscriptions || []).some(s => s && s.synced === false);
             const historyUnsynced = (state.history || []).some(arc => (arc.items || []).some(i => i && i.synced === false));
             return activeUnsynced || subsUnsynced || historyUnsynced;
+        }
+
+        function hasUnsyncedLocalEntries() {
+            return pendingReceiptIds.size > 0 || hasUnsyncedStateEntries();
+        }
+
+        function pruneDeletedIds(mapObj) {
+            const cutoff = Date.now() - (90 * 24 * 60 * 60 * 1000);
+            const out = {};
+            Object.entries(mapObj || {}).forEach(([id, ts]) => {
+                if (id && Number(ts) > cutoff) out[id] = Number(ts);
+            });
+            return out;
+        }
+
+        function markDeletedId(id) {
+if (!id) return;
+state.deletedIds = pruneDeletedIds(state.deletedIds);
+state.deletedIds[id] = Date.now();
+}
+
+function pruneMovedItems(mapObj) {
+const cutoff = Date.now() - (90 * 24 * 60 * 60 * 1000);
+const out = {};
+Object.entries(mapObj || {}).forEach(([id, entry]) => {
+if (id && entry && entry.target && Number(entry.at) > cutoff) {
+out[id] = { target: String(entry.target), at: Number(entry.at) };
+}
+});
+return out;
+}
+
+function mergeMovedItems(localMap, cloudMap) {
+const out = pruneMovedItems(localMap);
+Object.entries(pruneMovedItems(cloudMap)).forEach(([id, entry]) => {
+if (!out[id] || entry.at >= out[id].at) {
+out[id] = entry;
+}
+});
+return out;
+}
+
+function markMovedItem(id, target) {
+if (!id || !target) return;
+state.movedItems = pruneMovedItems(state.movedItems);
+state.movedItems[id] = { target: String(target), at: Date.now() };
+}
+
+
+        function enforceNoSilentWipe() {
+            if (!lastConfirmedCloudState.loaded) return false;
+            if (!Array.isArray(state.activeExpenses)) state.activeExpenses = [];
+            if (!Array.isArray(state.history)) state.history = [];
+
+            const deletedMap = state.deletedIds || {};
+            const clearedAt = Number(state.clearedAt || 0);
+            const currentActiveIds = new Set(state.activeExpenses.map(e => e?.id).filter(Boolean));
+            const currentHistoryIds = new Set(
+                state.history.flatMap(arc => (arc.items || []).map(i => i?.id)).filter(Boolean)
+            );
+
+            let restoredAny = false;
+
+            lastConfirmedCloudState.active.forEach((prevItem, id) => {
+                if (currentActiveIds.has(id) || currentHistoryIds.has(id)) return;
+                if (deletedMap[id]) return;
+                if (wasExplicitlyCleared(prevItem, clearedAt)) return;
+                if (typeof isSubscriptionEntry === 'function' && isSubscriptionEntry(prevItem)) return;
+
+                console.warn('[PaperTrail Guard] Blocked silent wipe of active expense:', id);
+                state.activeExpenses.push({ ...prevItem, synced: false });
+                currentActiveIds.add(id);
+                restoredAny = true;
+            });
+
+            lastConfirmedCloudState.history.forEach(({ arcId, item }, id) => {
+                if (currentActiveIds.has(id) || currentHistoryIds.has(id)) return;
+                if (deletedMap[id]) return;
+                if (wasExplicitlyCleared(item, clearedAt)) return;
+
+                console.warn('[PaperTrail Guard] Blocked silent wipe of archived expense:', id);
+                let bucket = state.history.find(a => a.id === arcId);
+                if (!bucket) {
+                    const meta = lastConfirmedCloudState.historyMeta.get(arcId) || { id: arcId, label: arcId };
+                    bucket = { ...meta, items: [] };
+                    state.history.push(bucket);
+                }
+                bucket.items = bucket.items || [];
+                bucket.items.push({ ...item, synced: false });
+                bucket.total = bucket.items.reduce((sum, i) => sum + Number(i.amount || 0), 0);
+                currentHistoryIds.add(id);
+                restoredAny = true;
+            });
+
+            return restoredAny;
         }
 
                 const AVATAR_PRESETS = [
@@ -5124,11 +5261,14 @@ a,
                     resolveAppDialog(false);
                 } else if (document.getElementById('receiptViewerModal').classList.contains('open')) {
                     closeModal('receiptViewerModal');
-                } else if (document.getElementById('expenseDetailModal').classList.contains('open')) {
+                                } else if (document.getElementById('expenseDetailModal').classList.contains('open')) {
                     closeModal('expenseDetailModal');
+                } else if (document.getElementById('subscriptionModal').classList.contains('open')) {
+                    closeModal('subscriptionModal');
                 } else if (document.getElementById('expenseModal').classList.contains('open')) {
                     closeModal('expenseModal');
                 }
+
             }
         });
 
@@ -5141,7 +5281,7 @@ a,
             const allCats = getAllCategories();
 
             grid.innerHTML = allCats.map(cat => `
-                <button type="button" class="cat-picker-item" data-cat="${escapeAttr(cat.id)}" onclick="selectExpenseCategory('${escapeAttr(cat.id)}')">
+<button type="button" class="cat-picker-item" data-cat="${escapeAttr(cat.id)}" onclick="selectExpenseCategory('${escapeJsAttr(cat.id)}')">
                     ${getCategorySvg(cat.id, 15)}
                     <span>${escapeHtml(cat.label)}</span>
                 </button>
@@ -5193,7 +5333,7 @@ a,
                 <span class="custom-cat-badge">
                     ${getCategorySvg('Other', 13)}
                     <span class="custom-cat-badge-label" title="${escapeAttr(catName)}">${escapeHtml(catName)}</span>
-                    <button type="button" class="custom-cat-remove-btn" title="Remove ${escapeAttr(catName)}" aria-label="Remove ${escapeAttr(catName)}" onclick="removeCustomCategory('${escapeAttr(catName)}')">×</button>
+                    <button type="button" class="custom-cat-remove-btn" title="Remove ${escapeAttr(catName)}" aria-label="Remove ${escapeAttr(catName)}" onclick="removeCustomCategory('${escapeJsAttr(catName)}')">×</button>
                 </span>
             `).join('');
         }
@@ -5552,9 +5692,11 @@ a,
 
                 let pendingScanQueued = false;
 
-                window.addEventListener('online', () => {
+                    window.addEventListener('online', () => {
             setSyncIndicator('syncing');
-            syncStateToCloud();
+            if (hasInitialCloudSync && hasUnsyncedStateEntries()) {
+                syncStateToCloud();
+            }
             flushPendingReceiptUploads();
             if (pendingScanQueued && pendingReceiptDataUrl) {
                 pendingScanQueued = false;
@@ -5875,21 +6017,25 @@ a,
             hasCompletedInitialSplash = true;
 
             if (!user) {
-                // Keep unsynced local entries intact in localStorage; only reset in-memory session state
-                if (currentUser && hasUnsyncedLocalEntries()) {
-                    saveLocalDeviceCache();
-                }
-                currentUser = null;
-                userDisplayName = '';
-                userAvatarData = '';
-                state = createDefaultState();
-                receiptCache = {};
-                pendingReceiptIds = new Set();
-                clearAllDashboardFilters();
-                clearHistorySearch();
-                morphSplashIntoLoginCard(isFirstLaunch);
-                return;
-            }
+// Keep unsynced local entries intact in localStorage; only reset in-memory session state
+if (currentUser && hasUnsyncedLocalEntries()) {
+saveLocalDeviceCache();
+}
+currentUser = null;
+userDisplayName = '';
+userAvatarData = '';
+pinUnlockedThisSession = false;
+hasShownInitialPinLock = false;
+closePinLockScreen();
+state = createDefaultState();
+receiptCache = {};
+pendingReceiptIds = new Set();
+clearAllDashboardFilters();
+clearHistorySearch();
+morphSplashIntoLoginCard(isFirstLaunch);
+return;
+}
+
 
             currentUser = user;
             if (!userDisplayName) {
@@ -5901,11 +6047,14 @@ a,
             renderDashboard();
             renderProfile();
 
-            unlockAppUI(true);
-            if (state.settings.securityPin) {
-                openPinLockScreen();
-            }
-            startRealtimeCloudSync(user.uid);
+              pinUnlockedThisSession = false;
+  hasShownInitialPinLock = false;
+  if (hasSecurityPin()) {
+    openPinLockScreen();
+  }
+  unlockAppUI(true);
+  startRealtimeCloudSync(user.uid);
+
             flushPendingReceiptUploads();
 
                         if (navigator.onLine) {
@@ -6007,13 +6156,25 @@ a,
             updateStorageMeter();
         }
 
-                async function syncStateToCloud() {
+                     async function syncStateToCloud() {
             if (!currentUser) return;
             state.updatedAt = Date.now();
-            saveLocalDeviceCache();
+state.deletedIds = pruneDeletedIds(state.deletedIds);
+state.movedItems = pruneMovedItems(state.movedItems);
+saveLocalDeviceCache();
+
+            // Never overwrite Firestore until the authoritative server snapshot has loaded
+            if (!hasInitialCloudSync) {
+                setSyncIndicator(navigator.onLine ? 'syncing' : 'offline');
+                return;
+            }
+
+            // Block any accidental drop of previously confirmed active or archived entries
+            enforceNoSilentWipe();
+
             setSyncIndicator('syncing');
 
-            const cleanActive = state.activeExpenses.map(({ receipt, synced, ...rest }) => ({
+            const cleanActive = (state.activeExpenses || []).map(({ receipt, synced, ...rest }) => ({
                 ...rest,
                 synced: true,
                 hasReceipt: Boolean(rest.hasReceipt || receipt)
@@ -6022,14 +6183,55 @@ a,
                 ...rest,
                 synced: true
             }));
-            const cleanHistory = state.history.map(arc => ({
-                ...arc,
-                items: (arc.items || []).map(({ receipt, synced, ...rest }) => ({
-                    ...rest,
-                    synced: true,
-                    hasReceipt: Boolean(rest.hasReceipt || receipt)
+            const cleanHistory = (state.history || [])
+                .map(arc => ({
+                    ...arc,
+                    items: (arc.items || []).map(({ receipt, synced, ...rest }) => ({
+                        ...rest,
+                        synced: true,
+                        hasReceipt: Boolean(rest.hasReceipt || receipt)
+                    }))
                 }))
-            }));
+                .filter(arc => arc.items.length > 0);
+
+            const sentActiveIds = new Set(cleanActive.map(e => e.id));
+            const sentSubIds = new Set(cleanSubs.map(s => s.id));
+            const sentHistoryIds = new Set(cleanHistory.flatMap(arc => arc.items.map(i => i.id)));
+
+                        // Circuit breaker: refuse to overwrite Firestore if confirmed server items disappeared without explicit deletion/reset
+            if (lastConfirmedCloudState.loaded) {
+                const nextAllIds = new Set([...sentActiveIds, ...sentHistoryIds]);
+                const deletedMap = state.deletedIds || {};
+                const clearedAtVal = Number(state.clearedAt || 0);
+                let missingUnaccounted = 0;
+
+                lastConfirmedCloudState.active.forEach((prevItem, id) => {
+                    if (!nextAllIds.has(id) && !deletedMap[id] && !wasExplicitlyCleared(prevItem, clearedAtVal)) {
+                        if (!(typeof isSubscriptionEntry === 'function' && isSubscriptionEntry(prevItem))) {
+                            missingUnaccounted++;
+                        }
+                    }
+                });
+                lastConfirmedCloudState.history.forEach(({ item }, id) => {
+                    if (!nextAllIds.has(id) && !deletedMap[id] && !wasExplicitlyCleared(item, clearedAtVal)) {
+                        missingUnaccounted++;
+                    }
+                });
+
+                if (missingUnaccounted > 0) {
+                    console.error('[PaperTrail Safety Stop] Aborted cloud write. Unaccounted missing items:', missingUnaccounted);
+                    setSyncIndicator('offline');
+                    await showAppDialog({
+                        variant: 'danger',
+                        icon: 'warn',
+                        title: 'Sync Paused for Safety',
+                        subtitle: 'Prevented accidental overwrite',
+                        message: `PaperTrail blocked a cloud save because ${missingUnaccounted} previously saved ${missingUnaccounted === 1 ? 'entry was' : 'entries were'} missing without being deleted. Refresh the page to restore from your cloud vault.`,
+                        confirmText: 'Got It'
+                    });
+                    return;
+                }
+            }
 
             const cloudPayload = {
                 settings: state.settings,
@@ -6040,114 +6242,303 @@ a,
                 activeExpenses: cleanActive,
                 subscriptions: cleanSubs,
                 history: cleanHistory,
+                deletedIds: state.deletedIds,
+                movedItems: state.movedItems,
+                clearedAt: Number(state.clearedAt || 0),
                 updatedAt: state.updatedAt
             };
 
             try {
-                await setDoc(doc(db, 'users', currentUser.uid, 'meta', 'state'), cloudPayload, { merge: true });
-                // Mark local entries as synced only after Firestore confirms the write
-                state.activeExpenses = state.activeExpenses.map(e => ({ ...e, synced: true }));
-                state.subscriptions = (state.subscriptions || []).map(s => ({ ...s, synced: true }));
+                await setDoc(doc(db, 'users', currentUser.uid, 'meta', 'state'), cloudPayload);
+                snapshotConfirmedCloudItems(cleanActive, cleanHistory);
+
+                // Only flip entries that were actually included in this payload
+                state.activeExpenses = state.activeExpenses.map(e =>
+                    sentActiveIds.has(e.id) ? { ...e, synced: true } : e
+                );
+                state.subscriptions = (state.subscriptions || []).map(s =>
+                    sentSubIds.has(s.id) ? { ...s, synced: true } : s
+                );
                 state.history = state.history.map(arc => ({
                     ...arc,
-                    items: (arc.items || []).map(i => ({ ...i, synced: true }))
+                    items: (arc.items || []).map(i =>
+                        sentHistoryIds.has(i.id) ? { ...i, synced: true } : i
+                    )
                 }));
                 saveLocalDeviceCache();
                 setSyncIndicator('synced');
                 const metaEl = document.getElementById('settingsSyncMeta');
                 if (metaEl) metaEl.innerText = `Last synced at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-            } catch (err) {
+
+                // Non-blocking daily cloud backup (never overwrites a larger snapshot from today)
+                try {
+                    const d = new Date();
+                    const todayKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                    const totalCount = cleanActive.length + cleanHistory.reduce((s, a) => s + a.items.length, 0);
+                    const backupMetaKey = `papertrail_backup_meta_${currentUser.uid}`;
+                    const prevBackup = JSON.parse(localStorage.getItem(backupMetaKey) || '{}');
+                    if (totalCount > 0 && (prevBackup.day !== todayKey || totalCount > Number(prevBackup.count || 0))) {
+                        setDoc(doc(db, 'users', currentUser.uid, 'meta', `backup_${todayKey}`), {
+                            ...cloudPayload,
+                            backupDay: todayKey,
+                            backupCount: totalCount
+                        }).then(() => {
+                            localStorage.setItem(backupMetaKey, JSON.stringify({ day: todayKey, count: totalCount }));
+                        }).catch(() => {
+                            // Safely ignored if Firestore security rules restrict writes strictly to meta/state
+                        });
+                    }
+                } catch (_) {}
+                        } catch (err) {
                 console.error('Firestore state sync error:', err);
                 setSyncIndicator(navigator.onLine ? 'syncing' : 'offline');
+                await showAppDialog({
+                    variant: 'danger',
+                    icon: 'warn',
+                    title: 'Cloud Save Failed',
+                    subtitle: 'Kept locally on this device',
+                    message: `Your latest change could not be saved to Firebase (${err?.code || err?.message || 'unknown error'}). Keep this device online and tap Sync Now before switching devices.`,
+                    confirmText: 'OK'
+                });
             }
         }
 
-        function startRealtimeCloudSync(uid) {
+                function startRealtimeCloudSync(uid) {
+            lastConfirmedCloudState.active.clear();
+            lastConfirmedCloudState.history.clear();
+            lastConfirmedCloudState.historyMeta.clear();
+            lastConfirmedCloudState.loaded = false;
+
             const stateDocRef = doc(db, 'users', uid, 'meta', 'state');
             unsubscribeState = onSnapshot(stateDocRef, (snapshot) => {
+                // Ignore local echoes and stale IndexedDB cache snapshots
+                if (snapshot.metadata.hasPendingWrites || snapshot.metadata.fromCache) {
+                    return;
+                }
+
                 if (!snapshot.exists()) {
-                    if (!snapshot.metadata.fromCache) {
-                        hasInitialCloudSync = true;
-                        checkAndRolloverCycle(false);
-                    }
+                    hasInitialCloudSync = true;
+                    checkAndRolloverCycle(false);
                     syncStateToCloud();
                     return;
                 }
 
                 const cloudData = snapshot.data();
-                const isLocalEcho = snapshot.metadata.hasPendingWrites;
+const mergedDeleted = pruneDeletedIds({
+...(state.deletedIds || {}),
+...(cloudData.deletedIds || {})
+});
+const mergedMoved = mergeMovedItems(state.movedItems, cloudData.movedItems);
+const effectiveClearedAt = Math.max(
+Number(state.clearedAt || 0),
+Number(cloudData.clearedAt || 0)
+);
 
-                if (!isLocalEcho) {
-                    // Preserve any local entries marked synced: false so cloud snapshots never overwrite them
-                    const unsyncedActive = (state.activeExpenses || []).filter(e => e && e.synced === false);
-                    const unsyncedActiveIds = new Set(unsyncedActive.map(e => e.id));
-                    const mergedActive = [
-                        ...unsyncedActive,
-                        ...(cloudData.activeExpenses || [])
-                            .filter(e => e && !unsyncedActiveIds.has(e.id))
-                            .map(e => ({ ...e, synced: true }))
-                    ];
+// Record server-confirmed entries BEFORE rollover runs so the guard protects them too
+const cloudActiveSafe = (cloudData.activeExpenses || []).filter(e =>
+e && e.id && !mergedDeleted[e.id] && !wasExplicitlyCleared(e, effectiveClearedAt)
+);
+const cloudHistorySafe = (cloudData.history || []).filter(Boolean).map(arc => ({
+...arc,
+items: (arc.items || []).filter(i =>
+i && i.id && !mergedDeleted[i.id] && !wasExplicitlyCleared(i, effectiveClearedAt)
+)
+})).filter(arc => arc.id && arc.items.length > 0);
+snapshotConfirmedCloudItems(cloudActiveSafe, cloudHistorySafe);
 
-                    const unsyncedSubs = (state.subscriptions || []).filter(s => s && s.synced === false);
-                    const unsyncedSubIds = new Set(unsyncedSubs.map(s => s.id));
-                    const mergedSubs = [
-                        ...unsyncedSubs,
-                        ...(cloudData.subscriptions || [])
-                            .filter(s => s && !unsyncedSubIds.has(s.id))
-                            .map(s => ({ ...s, synced: true }))
-                    ];
+      const cloudActiveIds = new Set(cloudActiveSafe.map(e => e.id));
+      const cloudHistoryLoc = new Map();
+      cloudHistorySafe.forEach(arc => {
+        (arc.items || []).forEach(i => cloudHistoryLoc.set(i.id, arc.id));
+      });
+      const localHistoryLoc = new Map();
+      (state.history || []).forEach(arc => {
+        if (!arc || !arc.id) return;
+        (arc.items || []).forEach(i => {
+          if (i && i.id) localHistoryLoc.set(i.id, arc.id);
+        });
+      });
 
-                    const unsyncedHistoryItems = (state.history || []).flatMap(arc =>
-                        (arc.items || []).filter(i => i && i.synced === false)
-                    );
-                    const unsyncedHistoryIds = new Set(unsyncedHistoryItems.map(i => i.id));
-                    const mergedHistory = (cloudData.history || []).map(arc => {
-                        const cleanItems = (arc.items || [])
-                            .filter(i => i && !unsyncedHistoryIds.has(i.id))
-                            .map(i => ({ ...i, synced: true }));
-                        return {
-                            ...arc,
-                            items: cleanItems,
-                            total: cleanItems.reduce((sum, i) => sum + Number(i.amount || 0), 0)
-                        };
-                    });
+      // Preserve local unsynced moves (active <-> history)
+      const unsyncedActive = (state.activeExpenses || []).filter(e => e && e.synced === false && !mergedDeleted[e.id]);
+      const unsyncedActiveIds = new Set(unsyncedActive.map(e => e.id));
+      const allActiveCandidateIds = new Set([...cloudActiveIds, ...unsyncedActiveIds]);
+      const unsyncedHistoryItems = (state.history || []).flatMap(arc =>
+        (arc.items || []).filter(i => i && i.synced === false && !mergedDeleted[i.id])
+      );
+      const unsyncedHistoryIds = new Set(unsyncedHistoryItems.map(i => i.id));
 
-                    state = {
-                        ...createDefaultState(),
-                        ...cloudData,
-                        settings: { ...state.settings, ...(cloudData.settings || {}) },
-                        activeExpenses: mergedActive,
-                        subscriptions: mergedSubs,
-                        history: mergedHistory
-                    };
+      // Merge history archives by id and drop empty buckets
+      const historyMap = new Map();
+      const addArcItems = (arc, isCloud) => {
+        if (!arc || !arc.id) return;
+        if (!historyMap.has(arc.id)) {
+          historyMap.set(arc.id, { ...arc, items: [] });
+        }
+        const bucket = historyMap.get(arc.id);
+        (arc.items || []).forEach(item => {
+          if (!item || !item.id || mergedDeleted[item.id] || unsyncedActiveIds.has(item.id)) return;
+          if (unsyncedHistoryIds.has(item.id) && isCloud) return;
+          if (wasExplicitlyCleared(item, effectiveClearedAt) && item.synced !== false) return;
 
-                    unsyncedHistoryItems.forEach(item => upsertExpenseIntoHistoryByReceiptDate(item));
+          // Only drop if the item actually exists at moveInfo.target so stale move records cannot hide data
+          const moveInfo = mergedMoved[item.id];
+          if (moveInfo && moveInfo.target !== arc.id) {
+            const existsAtTarget = moveInfo.target === 'active'
+              ? allActiveCandidateIds.has(item.id)
+              : (cloudHistoryLoc.get(item.id) === moveInfo.target || localHistoryLoc.get(item.id) === moveInfo.target);
+            if (existsAtTarget) return;
+          }
+          if (!isCloud && item.synced !== false && (
+            cloudActiveIds.has(item.id) ||
+            (cloudHistoryLoc.has(item.id) && cloudHistoryLoc.get(item.id) !== arc.id)
+          )) return;
 
-                    if (!snapshot.metadata.fromCache) {
-                        hasInitialCloudSync = true;
+const candidate = { ...item, synced: isCloud ? true : item.synced !== false };
+const existingIdx = bucket.items.findIndex(i => i.id === item.id);
+if (existingIdx === -1) {
+bucket.items.push(candidate);
+} else {
+const existing = bucket.items[existingIdx];
+const existingTs = Number(existing.updatedAt || existing.createdAt || 0);
+const candidateTs = Number(candidate.updatedAt || candidate.createdAt || 0);
+if (candidateTs > existingTs || (isCloud && existing.synced !== false && candidateTs === existingTs)) {
+bucket.items[existingIdx] = candidate;
+}
+}
+});
+};
+
+                cloudHistorySafe.forEach(arc => addArcItems(arc, true));
+                (state.history || []).forEach(arc => addArcItems(arc, false));
+
+                const mergedHistory = Array.from(historyMap.values())
+                    .map(arc => ({
+                        ...arc,
+                        total: arc.items.reduce((sum, i) => sum + Number(i.amount || 0), 0)
+                    }))
+                    .filter(arc => arc.items.length > 0);
+
+                const mergedHistoryIds = new Set(
+                    mergedHistory.flatMap(arc => arc.items.map(i => i.id))
+                );
+
+                // Merge activeExpenses: never drop a non-subscription item unless deleted, archived, or cleared
+                const activeMap = new Map();
+                cloudActiveSafe.forEach(e => {
+                    if (unsyncedHistoryIds.has(e.id) || mergedHistoryIds.has(e.id)) return;
+                    activeMap.set(e.id, { ...e, synced: true });
+                });
+
+                let rescuedLocalItems = false;
+                (state.activeExpenses || []).forEach(e => {
+                    if (!e || !e.id || mergedDeleted[e.id] || unsyncedHistoryIds.has(e.id)) return;
+                    if (mergedHistoryIds.has(e.id)) return;
+
+                    if (e.synced === false) {
+                        activeMap.set(e.id, e);
+                    } else if (
+                        !activeMap.has(e.id) &&
+                        !(typeof isSubscriptionEntry === 'function' && isSubscriptionEntry(e)) &&
+                        !wasExplicitlyCleared(e, effectiveClearedAt)
+                    ) {
+                        activeMap.set(e.id, { ...e, synced: false });
+                        rescuedLocalItems = true;
                     }
+                });
 
-                    if (state.settings.theme) {
-                        applyTheme(state.settings.theme);
+                // Merge subscriptions
+                const subMap = new Map();
+                (cloudData.subscriptions || []).forEach(s => {
+                    if (!s || !s.id || mergedDeleted[s.id]) return;
+                    subMap.set(s.id, { ...s, synced: true });
+                });
+                (state.subscriptions || []).forEach(s => {
+                    if (!s || !s.id || mergedDeleted[s.id]) return;
+                    if (s.synced === false || (!subMap.has(s.id) && effectiveClearedAt === 0)) {
+                        subMap.set(s.id, s);
                     }
-                    if (!state.settings.securityPin) {
-                        closePinLockScreen();
-                    }
+                });
 
-                    const rolled = checkAndRolloverCycle(false);
-                    saveLocalDeviceCache();
-                    renderDashboard();
-                    if (document.getElementById('view-history').classList.contains('active')) renderHistory();
-                    if (document.getElementById('view-settings').classList.contains('active')) renderSettings();
-                    if (document.getElementById('view-profile').classList.contains('active')) renderProfile();
+                const preferLocalState = Number(state.updatedAt || 0) > Number(cloudData.updatedAt || 0);
+const mergedSettings = preferLocalState
+? { ...(cloudData.settings || {}), ...state.settings }
+: { ...state.settings, ...(cloudData.settings || {}) };
+if (mergedSettings.securityPinHash && mergedSettings.securityPinSalt) {
+mergedSettings.securityPin = '';
+}
 
-                    if (rolled || hasUnsyncedLocalEntries()) {
-                        syncStateToCloud();
-                    }
-                }
+state = {
+...createDefaultState(),
+...(preferLocalState ? state : cloudData),
+settings: mergedSettings,
+activeExpenses: Array.from(activeMap.values()),
+subscriptions: Array.from(subMap.values()),
+history: mergedHistory,
+deletedIds: mergedDeleted,
+movedItems: mergedMoved,
+clearedAt: effectiveClearedAt,
+updatedAt: Math.max(Number(state.updatedAt || 0), Number(cloudData.updatedAt || 0))
+};
 
-                if (!snapshot.metadata.fromCache) {
-                    hasInitialCloudSync = true;
+      unsyncedHistoryItems.forEach(item => {
+        const moveInfo = mergedMoved[item.id];
+        const isInActiveNow = state.activeExpenses.some(e => e && e.id === item.id);
+        if (moveInfo && moveInfo.target === 'active' && isInActiveNow) return;
+        const alreadyIn = state.history.some(arc => (arc.items || []).some(i => i.id === item.id));
+        if (!alreadyIn) upsertExpenseIntoHistoryByReceiptDate(item, false);
+      });
+
+      // Guarantee no non-deleted, non-cleared item from cloudHistorySafe was lost during merge
+      const finalActiveIds = new Set(state.activeExpenses.map(e => e?.id).filter(Boolean));
+      const finalHistoryIds = new Set(state.history.flatMap(arc => (arc.items || []).map(i => i?.id)).filter(Boolean));
+      cloudHistorySafe.forEach(arc => {
+        (arc.items || []).forEach(item => {
+          if (!item || !item.id || finalActiveIds.has(item.id) || finalHistoryIds.has(item.id)) return;
+          let bucket = state.history.find(h => h.id === arc.id);
+          if (!bucket) {
+            bucket = { ...arc, items: [] };
+            state.history.push(bucket);
+          }
+          bucket.items = bucket.items || [];
+          bucket.items.push({ ...item, synced: true });
+          bucket.total = bucket.items.reduce((sum, i) => sum + Number(i.amount || 0), 0);
+          finalHistoryIds.add(item.id);
+        });
+      });
+
+
+const wasFirstCloudLoad = !hasInitialCloudSync;
+hasInitialCloudSync = true;
+
+if (state.settings.theme) {
+applyTheme(state.settings.theme);
+}
+if (!hasSecurityPin()) {
+pinUnlockedThisSession = true;
+closePinLockScreen();
+} else if (wasFirstCloudLoad && !hasShownInitialPinLock && !pinUnlockedThisSession) {
+openPinLockScreen();
+}
+
+if (state.settings.securityPin) {
+migrateLegacyPlaintextPin().then(migrated => {
+if (migrated) syncStateToCloud();
+}).catch(() => {});
+}
+
+
+
+                const rolled = checkAndRolloverCycle(false);
+                saveLocalDeviceCache();
+                renderDashboard();
+                if (document.getElementById('view-history').classList.contains('active')) renderHistory();
+                if (document.getElementById('view-settings').classList.contains('active')) renderSettings();
+                if (document.getElementById('view-profile').classList.contains('active')) renderProfile();
+
+                if (rolled || rescuedLocalItems || hasUnsyncedStateEntries()) {
+                    syncStateToCloud();
+                } else {
                     setSyncIndicator('synced');
                 }
             }, (err) => {
@@ -6170,9 +6561,11 @@ a,
         }
 
         function parseLocalDate(dateStr) {
-            const [y, m, d] = dateStr.split('-').map(Number);
-            return new Date(y, m - 1, d);
-        }
+  const s = String(dateStr || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return new Date();
+  const [y, m, d] = s.split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
 
         function formatShortDate(date) {
             return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
@@ -6217,46 +6610,76 @@ a,
         }
 
         function checkAndRolloverCycle(shouldCloudSync = true) {
-            const now = new Date();
-            const currentCycle = getCycleInfoForDate(now, state.settings.cycleMode, state.settings.weekStartsOn);
+  const now = new Date();
+  const currentCycle = getCycleInfoForDate(now, state.settings.cycleMode, state.settings.weekStartsOn);
 
-            if (!state.activeCycleKey) {
-                state.activeCycleKey = currentCycle.key;
-                state.activeCycleLabel = currentCycle.label;
-                state.activeCycleStart = currentCycle.start;
-                state.activeCycleEnd = currentCycle.end;
-                saveLocalDeviceCache();
-                return false;
-            }
+  if (!state.activeCycleKey) {
+    state.activeCycleKey = currentCycle.key;
+    state.activeCycleLabel = currentCycle.label;
+    state.activeCycleStart = currentCycle.start;
+    state.activeCycleEnd = currentCycle.end;
+    saveLocalDeviceCache();
+    return false;
+  }
 
-                        let changed = false;
+  // Never roll over or stamp movedItems against a stale local cache before Firestore responds
+  if (!hasInitialCloudSync) {
+    return false;
+  }
 
-            if (state.activeCycleKey !== currentCycle.key) {
-                if (state.activeExpenses.length > 0) {
-                    const archivedTotal = state.activeExpenses.reduce((sum, item) => sum + Number(item.amount), 0);
-                    const prevMode = state.activeCycleKey.startsWith('W_') ? 'weekly' : 'monthly';
+  let changed = false;
 
-                    state.history.unshift({
-                        id: 'arc_' + Date.now(),
-                        mode: prevMode,
-                        label: state.activeCycleLabel || 'Previous Period',
-                        start: state.activeCycleStart,
-                        end: state.activeCycleEnd,
-                        archivedAt: new Date().toISOString(),
-                        total: archivedTotal,
-                        items: [...state.activeExpenses]
-                    });
+  if (state.activeCycleKey !== currentCycle.key) {
+    if (state.activeExpenses.length > 0) {
+      const movedAt = Date.now();
+      const archivedTotal = state.activeExpenses.reduce((sum, item) => sum + Number(item.amount), 0);
+      const prevMode = state.activeCycleKey.startsWith('W_') ? 'weekly' : 'monthly';
+      const arcId = 'arc_' + state.activeCycleKey;
+      const archivedItems = state.activeExpenses.map(item => ({
+        ...item,
+        updatedAt: movedAt,
+        synced: false
+      }));
 
-                    showRolloverBanner(`New ${state.settings.cycleMode} cycle started! Previous total ($${archivedTotal.toFixed(2)}) moved to History.`);
-                }
+      archivedItems.forEach(item => {
+        if (item && item.id) markMovedItem(item.id, arcId);
+      });
 
-                state.activeExpenses = [];
-                state.activeCycleKey = currentCycle.key;
-                state.activeCycleLabel = currentCycle.label;
-                state.activeCycleStart = currentCycle.start;
-                state.activeCycleEnd = currentCycle.end;
-                changed = true;
-            }
+      const existingArc = state.history.find(h => h && h.id === arcId);
+      if (existingArc) {
+        existingArc.items = existingArc.items || [];
+        const existingIds = new Set(existingArc.items.map(i => i.id));
+        archivedItems.forEach(item => {
+          if (!existingIds.has(item.id)) {
+            existingArc.items.push(item);
+            existingIds.add(item.id);
+          }
+        });
+        existingArc.total = existingArc.items.reduce((sum, i) => sum + Number(i.amount || 0), 0);
+      } else {
+        state.history.unshift({
+          id: arcId,
+          mode: prevMode,
+          label: state.activeCycleLabel || 'Previous Period',
+          start: state.activeCycleStart,
+          end: state.activeCycleEnd,
+          archivedAt: new Date().toISOString(),
+          total: archivedTotal,
+          items: archivedItems
+        });
+      }
+
+      showRolloverBanner(`New ${state.settings.cycleMode} cycle started! Previous total ($${archivedTotal.toFixed(2)}) moved to History.`);
+    }
+
+    state.activeExpenses = [];
+    state.activeCycleKey = currentCycle.key;
+    state.activeCycleLabel = currentCycle.label;
+    state.activeCycleStart = currentCycle.start;
+    state.activeCycleEnd = currentCycle.end;
+    changed = true;
+  }
+
 
                          if (hasInitialCloudSync) {
                 if (migrateLegacySubscriptions()) {
@@ -6312,14 +6735,14 @@ a,
         }
 
         function isSubscriptionEntry(item) {
-            if (!item) return false;
-            return Boolean(
-                item.isSubscription ||
-                item.subRuleId ||
-                (typeof item.id === 'string' && item.id.startsWith('sub_')) ||
-                item.category === 'Subscriptions'
-            );
-        }
+if (!item) return false;
+return Boolean(
+item.isSubscription === true ||
+item.subRuleId ||
+(typeof item.id === 'string' && item.id.startsWith('sub_'))
+);
+}
+
 
         function migrateLegacySubscriptions() {
             state.subscriptions = Array.isArray(state.subscriptions) ? state.subscriptions : [];
@@ -6403,168 +6826,176 @@ a,
         }
 
         function syncSubscriptionsWithCycles(now = new Date()) {
-            if (!hasInitialCloudSync) return false;
-            const subs = Array.isArray(state.subscriptions) ? state.subscriptions : [];
-            const todayStr = toLocalDateStr(now);
-            const cycleStart = state.activeCycleStart;
-            const cycleEnd = state.activeCycleEnd;
-            const cycleKey = state.activeCycleKey;
-            let changed = false;
+  if (!hasInitialCloudSync) return false;
+  const subs = Array.isArray(state.subscriptions) ? state.subscriptions : [];
+  const todayStr = toLocalDateStr(now);
+  const cycleStart = state.activeCycleStart;
+  const cycleEnd = state.activeCycleEnd;
+  const cycleKey = state.activeCycleKey;
+  let changed = false;
 
-            // Clean up stale prior-cycle subscription entries and duplicate subscription entries in activeExpenses
-            const seenSubKeys = new Set();
-            const cleanedActive = [];
-            const duplicateDocIds = [];
+  // Archive stale prior-cycle subscription entries and deduplicate safely while keeping receipt-backed rows
+  const keptSubByKey = new Map();
+  const droppedDuplicateReceipts = [];
+  const cleanedActive = [];
 
-            state.activeExpenses.forEach(item => {
-                if (!isSubscriptionEntry(item)) {
-                    cleanedActive.push(item);
-                    return;
-                }
+  state.activeExpenses.forEach(item => {
+    if (!isSubscriptionEntry(item)) {
+      cleanedActive.push(item);
+      return;
+    }
 
-                // If a subscription entry is from before the current active cycle, archive it cleanly
-                if (cycleStart && item.date && item.date < cycleStart) {
-                    const alreadyInHistory = state.history.some(arc =>
-                        (arc.items || []).some(h => h.id === item.id)
-                    );
-                    if (!alreadyInHistory) {
-                        upsertExpenseIntoHistoryByReceiptDate({ ...item, synced: false });
-                    }
-                    changed = true;
-                    return;
-                }
+    if (cycleStart && item.date && item.date < cycleStart) {
+      const alreadyInHistory = state.history.some(arc =>
+        (arc.items || []).some(h => h.id === item.id)
+      );
+      if (!alreadyInHistory) {
+        upsertExpenseIntoHistoryByReceiptDate({ ...item, updatedAt: Date.now(), synced: false });
+      }
+      changed = true;
+      return;
+    }
 
-                const dedupeKey = item.subRuleId || (item.title || '').trim().toLowerCase();
-                if (dedupeKey && seenSubKeys.has(dedupeKey)) {
-                    duplicateDocIds.push(item.id);
-                    changed = true;
-                    return;
-                }
-                if (dedupeKey) seenSubKeys.add(dedupeKey);
-                cleanedActive.push(item);
-            });
+    const dedupeKey = item.subRuleId || (item.title || '').trim().toLowerCase();
+    if (!dedupeKey) {
+      cleanedActive.push(item);
+      return;
+    }
 
-            if (cleanedActive.length !== state.activeExpenses.length) {
-                state.activeExpenses = cleanedActive;
-                if (currentUser) {
-                    duplicateDocIds.forEach(dupId => {
-                        if (dupId) {
-                            deleteDoc(doc(db, 'users', currentUser.uid, 'expenses', dupId)).catch(() => {});
-                        }
-                    });
-                }
-            }
+    if (!keptSubByKey.has(dedupeKey)) {
+      keptSubByKey.set(dedupeKey, item);
+      cleanedActive.push(item);
+      return;
+    }
 
-            if (subs.length === 0) return changed;
+    const prev = keptSubByKey.get(dedupeKey);
+    const prevScore = (itemHasReceipt(prev) ? 2 : 0) + (String(prev.id || '').startsWith('sub_') ? 1 : 0);
+    const currScore = (itemHasReceipt(item) ? 2 : 0) + (String(item.id || '').startsWith('sub_') ? 1 : 0);
 
-            subs.forEach(rule => {
-                if (!rule || rule.active === false) return;
-                const freq = rule.frequency === 'yearly' ? 'yearly' : 'monthly';
-                const stepMonths = freq === 'yearly' ? 12 : 1;
-                const anchorDay = Number(rule.anchorDay) || Number((rule.renewalDate || '').split('-')[2]) || 1;
+    if (currScore > prevScore) {
+      const prevIdx = cleanedActive.indexOf(prev);
+      if (prevIdx !== -1) cleanedActive[prevIdx] = item;
+      keptSubByKey.set(dedupeKey, item);
+      if (itemHasReceipt(prev)) droppedDuplicateReceipts.push(getReceiptStorageId(prev));
+    } else {
+      if (itemHasReceipt(item)) droppedDuplicateReceipts.push(getReceiptStorageId(item));
+    }
+    changed = true;
+  });
 
-                if (!rule.renewalDate || !/^\d{4}-\d{2}-\d{2}$/.test(rule.renewalDate)) {
-                    rule.renewalDate = addMonthsClamped(todayStr, 0, anchorDay);
-                    changed = true;
-                }
+  if (cleanedActive.length !== state.activeExpenses.length || changed) {
+    state.activeExpenses = cleanedActive;
+  }
+  droppedDuplicateReceipts.forEach(rId => cleanupOrphanedReceipt(rId));
 
-                // Advance renewalDate forward until it reaches or passes the current active cycle start
-                let guard = 0;
-                while (cycleStart && rule.renewalDate < cycleStart && guard < 120) {
-                    rule.renewalDate = addMonthsClamped(rule.renewalDate, stepMonths, anchorDay);
-                    changed = true;
-                    guard++;
-                }
+  if (subs.length === 0) return changed;
 
-                const yyyyMm = rule.renewalDate.slice(0, 7);
-                const deterministicId = `sub_${rule.id}_${yyyyMm}`;
+  subs.forEach(rule => {
+    if (!rule || rule.active === false) return;
+    const freq = rule.frequency === 'yearly' ? 'yearly' : 'monthly';
+    const stepMonths = freq === 'yearly' ? 12 : 1;
+    const anchorDay = Number(rule.anchorDay) || Number((rule.renewalDate || '').split('-')[2]) || 1;
 
-                // If this subscription's renewal date falls inside the active cycle, ensure its charge is recorded once
-                if (cycleStart && cycleEnd && rule.renewalDate >= cycleStart && rule.renewalDate <= cycleEnd) {
-                    const alreadyArchived = state.history.some(arc =>
-                        (arc.items || []).some(i => i.id === deterministicId || (i.subRuleId === rule.id && (i.date || '').startsWith(yyyyMm)))
-                    );
-                    if (alreadyArchived) return;
+    if (!rule.renewalDate || !/^\d{4}-\d{2}-\d{2}$/.test(rule.renewalDate)) {
+      rule.renewalDate = addMonthsClamped(todayStr, 0, anchorDay);
+      changed = true;
+    }
 
-                    const existingIdx = state.activeExpenses.findIndex(
-                        e => e.id === deterministicId || (e.subRuleId === rule.id && (e.date || '').startsWith(yyyyMm))
-                    );
+    let guard = 0;
+    while (cycleStart && rule.renewalDate < cycleStart && guard < 120) {
+      rule.renewalDate = addMonthsClamped(rule.renewalDate, stepMonths, anchorDay);
+      changed = true;
+      guard++;
+    }
 
-                    if (existingIdx === -1) {
-                        const chargeEntry = {
-                            id: deterministicId,
-                            subRuleId: rule.id,
-                            isSubscription: true,
-                            amount: Number(rule.amount || 0),
-                            title: rule.title || 'Subscription',
-                            category: 'Subscriptions',
-                            date: rule.renewalDate,
-                            addedDate: todayStr,
-                            payment: rule.payment || 'Apple Pay',
-                            note: rule.note || (freq === 'yearly' ? 'Yearly subscription' : 'Monthly subscription'),
-                            hasReceipt: false,
-                            synced: false,
-                            createdAt: Date.now()
-                        };
-                        state.activeExpenses.unshift(chargeEntry);
-                        rule.lastBilledCycleKey = cycleKey;
-                        changed = true;
+    const yyyyMm = rule.renewalDate.slice(0, 7);
+    const deterministicId = `sub_${rule.id}_${yyyyMm}`;
 
-                        if (currentUser) {
-                            setDoc(
-                                doc(db, 'users', currentUser.uid, 'expenses', deterministicId),
-                                { ...chargeEntry, synced: true },
-                                { merge: true }
-                            ).catch(err => console.error('Subscription doc write error:', err));
-                        }
-                    } else {
-                        // Keep existing active charge aligned with deterministic ID & any edits to the rule
-                        const cur = state.activeExpenses[existingIdx];
-                        if (
-                            cur.id !== deterministicId ||
-                            Math.abs(Number(cur.amount) - Number(rule.amount)) >= 0.01 ||
-                            cur.title !== rule.title ||
-                            cur.date !== rule.renewalDate ||
-                            cur.payment !== rule.payment
-                        ) {
-                            const updatedCharge = {
-                                ...cur,
-                                id: deterministicId,
-                                amount: Number(rule.amount || 0),
-                                title: rule.title || 'Subscription',
-                                date: rule.renewalDate,
-                                payment: rule.payment || 'Apple Pay',
-                                note: rule.note || cur.note || '',
-                                synced: false
-                            };
-                            state.activeExpenses[existingIdx] = updatedCharge;
-                            changed = true;
+    if (cycleStart && cycleEnd && rule.renewalDate >= cycleStart && rule.renewalDate <= cycleEnd) {
+      if (state.deletedIds && state.deletedIds[deterministicId]) return;
 
-                            if (currentUser) {
-                                setDoc(
-                                    doc(db, 'users', currentUser.uid, 'expenses', deterministicId),
-                                    { ...updatedCharge, synced: true },
-                                    { merge: true }
-                                ).catch(err => console.error('Subscription doc update error:', err));
-                            }
-                        }
-                    }
-                } else {
-                    // If the user edited the renewalDate to a future cycle, remove any unbilled placeholder in this cycle
-                    const beforeLen = state.activeExpenses.length;
-                    state.activeExpenses = state.activeExpenses.filter(
-                        e => !(e.subRuleId === rule.id && e.isSubscription)
-                    );
-                    if (state.activeExpenses.length !== beforeLen) {
-                        changed = true;
-                    }
-                }
-            });
+      const alreadyArchived = state.history.some(arc =>
+        (arc.items || []).some(i => i.id === deterministicId || (i.subRuleId === rule.id && (i.date || '').startsWith(yyyyMm)))
+      );
+      if (alreadyArchived) return;
 
-            return changed;
+      const existingIdx = state.activeExpenses.findIndex(
+        e => e.id === deterministicId || (e.subRuleId === rule.id && (e.date || '').startsWith(yyyyMm))
+      );
+
+      if (existingIdx === -1) {
+        const nowTs = Date.now();
+        const chargeEntry = {
+          id: deterministicId,
+          subRuleId: rule.id,
+          isSubscription: true,
+          amount: Number(rule.amount || 0),
+          title: rule.title || 'Subscription',
+          category: 'Subscriptions',
+          date: rule.renewalDate,
+          addedDate: todayStr,
+          payment: rule.payment || 'Apple Pay',
+          note: rule.note || (freq === 'yearly' ? 'Yearly subscription' : 'Monthly subscription'),
+          hasReceipt: false,
+          synced: false,
+          createdAt: nowTs,
+          updatedAt: nowTs
+        };
+        state.activeExpenses.unshift(chargeEntry);
+        rule.lastBilledCycleKey = cycleKey;
+        changed = true;
+      } else {
+        const cur = state.activeExpenses[existingIdx];
+        const chargeWasEditedMoreRecently = Number(cur.updatedAt || 0) > Number(rule.updatedAt || 0);
+        const needsIdFix = cur.id !== deterministicId;
+        const needsRuleSync = !chargeWasEditedMoreRecently && (
+          Math.abs(Number(cur.amount) - Number(rule.amount)) >= 0.01 ||
+          cur.title !== rule.title ||
+          cur.date !== rule.renewalDate ||
+          cur.payment !== rule.payment
+        );
+
+        if (needsIdFix || needsRuleSync) {
+          const preservedReceiptId = (cur.hasReceipt || cur.receipt)
+            ? (cur.receiptId || cur.id)
+            : '';
+          const updatedCharge = {
+            ...cur,
+            id: deterministicId,
+            ...(preservedReceiptId && preservedReceiptId !== deterministicId ? { receiptId: preservedReceiptId } : {}),
+            ...(needsRuleSync ? {
+              amount: Number(rule.amount || 0),
+              title: rule.title || 'Subscription',
+              date: rule.renewalDate,
+              payment: rule.payment || 'Apple Pay',
+              note: rule.note || cur.note || ''
+            } : {}),
+            updatedAt: Date.now(),
+            synced: false
+          };
+          state.activeExpenses[existingIdx] = updatedCharge;
+          changed = true;
         }
+      }
+    } else {
+      // Only remove future unbilled placeholders without receipts; preserve past or receipt-backed charges
+      const toRemove = state.activeExpenses.filter(
+        e => e.subRuleId === rule.id && e.isSubscription && e.date && e.date > todayStr && !itemHasReceipt(e)
+      );
+            if (toRemove.length > 0) {
+        const removeIds = new Set(toRemove.map(e => e.id));
+        toRemove.forEach(e => markDeletedId(e.id));
+        state.activeExpenses = state.activeExpenses.filter(e => !removeIds.has(e.id));
+        changed = true;
+      }
+    }
+  });
+
+  return changed;
+}
 
                 function showRolloverBanner(msg, showHistoryLink = false) {
+
             const banner = document.getElementById('rolloverBanner');
             document.getElementById('rolloverText').innerText = msg;
             const histBtn = document.getElementById('rolloverHistoryBtn');
@@ -6583,7 +7014,7 @@ a,
             return { ym, year: String(y), label, start, end };
         }
 
-        function upsertExpenseIntoHistoryByReceiptDate(expenseObj) {
+        function upsertExpenseIntoHistoryByReceiptDate(expenseObj, recordMove = true) {
             const bucket = getMonthBucketFromDateStr(expenseObj.date);
             let targetArc = state.history.find(arc =>
                 (arc.id === `arc_M_${bucket.ym}`) ||
@@ -6604,14 +7035,29 @@ a,
                 state.history.push(targetArc);
             }
 
-            targetArc.items = targetArc.items || [];
-            targetArc.items.unshift(expenseObj);
-            targetArc.items.sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
-            targetArc.total = targetArc.items.reduce((sum, i) => sum + Number(i.amount || 0), 0);
+              // Remove any existing copy of this id across history buckets before upserting
+  state.history.forEach(arc => {
+    if (!arc || !Array.isArray(arc.items)) return;
+    const prevLen = arc.items.length;
+    arc.items = arc.items.filter(i => i && i.id !== expenseObj.id);
+    if (arc.items.length !== prevLen) {
+      arc.total = arc.items.reduce((sum, i) => sum + Number(i.amount || 0), 0);
+    }
+  });
+  state.history = state.history.filter(arc => arc.id === targetArc.id || (arc.items || []).length > 0);
 
-            state.history.sort((a, b) => (b.start || '').localeCompare(a.start || ''));
-            return bucket;
-        }
+  targetArc.items = targetArc.items || [];
+  targetArc.items.unshift(expenseObj);
+  targetArc.items.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || (b.createdAt || 0) - (a.createdAt || 0));
+  targetArc.total = targetArc.items.reduce((sum, i) => sum + Number(i.amount || 0), 0);
+if (recordMove && expenseObj && expenseObj.id) {
+markMovedItem(expenseObj.id, targetArc.id);
+}
+
+state.history.sort((a, b) => (b.start || '').localeCompare(a.start || ''));
+return bucket;
+}
+
 
         function dismissRolloverBanner() {
             document.getElementById('rolloverBanner').classList.remove('show');
@@ -6686,7 +7132,7 @@ a,
 
                         const seenRenderSubKeys = new Set();
             const expenses = [...state.activeExpenses]
-                .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt)
+.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || (b.createdAt || 0) - (a.createdAt || 0))
                 .filter(e => {
                     if (!isSubscriptionEntry(e)) return true;
                     const key = e.subRuleId || (e.title || '').trim().toLowerCase();
@@ -6773,7 +7219,7 @@ a,
                 catStrip.innerHTML = sortedCats.map(([cat, amt]) => {
                     const sharePct = total > 0 ? Math.round((amt / total) * 100) : 0;
                     return `
-                        <div class="cat-chip ${activeCategoryFilter === cat ? 'active' : ''}" onclick="setCategoryFilter('${escapeAttr(cat)}')">
+                        <div class="cat-chip ${activeCategoryFilter === cat ? 'active' : ''}" onclick="setCategoryFilter('${escapeJsAttr(cat)}')">
                             <div class="cat-chip-left">
                                 <span class="cat-chip-icon">${getCategorySvg(cat, 15)}</span>
                                 <span class="cat-chip-name">${escapeHtml(cat)}</span>
@@ -6824,7 +7270,7 @@ a,
                     merchantPanel.style.display = 'block';
                     clearMerchantBtn.style.display = activeMerchantFilter !== 'ALL' ? 'inline-block' : 'none';
                     merchantList.innerHTML = topMerchants.map(m => `
-                        <div class="merchant-row ${activeMerchantFilter === m.key ? 'active' : ''}" onclick="setMerchantFilter('${escapeAttr(m.key)}')">
+                        <div class="merchant-row ${activeMerchantFilter === m.key ? 'active' : ''}" onclick="setMerchantFilter('${escapeJsAttr(m.key)}')">
                             <div class="merchant-row-left">
                                 <div class="merchant-row-name">${escapeHtml(m.name)}</div>
                                 <div class="merchant-row-sub">${m.count} ${m.count === 1 ? 'visit' : 'visits'}</div>
@@ -6851,25 +7297,26 @@ a,
                     const matchesCat = activeCategoryFilter === 'ALL' || e.category === activeCategoryFilter;
                     const matchesMerchant = activeMerchantFilter === 'ALL' || (e.title || 'Untitled').trim().toLowerCase() === activeMerchantFilter;
                     const matchesSearch = !query ||
-                        e.title.toLowerCase().includes(query) ||
-                        e.category.toLowerCase().includes(query) ||
-                        e.payment.toLowerCase().includes(query) ||
-                        (e.note && e.note.toLowerCase().includes(query));
-                    return matchesReceipt && matchesCat && matchesMerchant && matchesSearch;
-                })
-                .sort((a, b) => {
-                    if (activeSortOrder === 'highest') {
-                        return (Number(b.amount || 0) - Number(a.amount || 0)) ||
-                            b.date.localeCompare(a.date) ||
-                            (b.createdAt || 0) - (a.createdAt || 0);
-                    }
-                    if (activeSortOrder === 'oldest') {
-                        return a.date.localeCompare(b.date) ||
-                            (a.createdAt || 0) - (b.createdAt || 0);
-                    }
-                    return b.date.localeCompare(a.date) ||
-                        (b.createdAt || 0) - (a.createdAt || 0);
-                });
+String(e.title || '').toLowerCase().includes(query) ||
+String(e.category || '').toLowerCase().includes(query) ||
+String(e.payment || '').toLowerCase().includes(query) ||
+String(e.note || '').toLowerCase().includes(query);
+return matchesReceipt && matchesCat && matchesMerchant && matchesSearch;
+})
+.sort((a, b) => {
+if (activeSortOrder === 'highest') {
+return (Number(b.amount || 0) - Number(a.amount || 0)) ||
+String(b.date || '').localeCompare(String(a.date || '')) ||
+(b.createdAt || 0) - (a.createdAt || 0);
+}
+if (activeSortOrder === 'oldest') {
+return String(a.date || '').localeCompare(String(b.date || '')) ||
+(a.createdAt || 0) - (b.createdAt || 0);
+}
+return String(b.date || '').localeCompare(String(a.date || '')) ||
+(b.createdAt || 0) - (a.createdAt || 0);
+});
+
 
             const filtersBar = document.getElementById('activeFiltersBar');
             const filtersText = document.getElementById('activeFiltersText');
@@ -6910,32 +7357,32 @@ a,
                 const niceDate = parseLocalDate(item.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
                 const hasImg = itemHasReceipt(item);
                 return `
-                    <div class="expense-item" onclick="openExpenseDetail('${item.id}', 'active')">
-                        <div class="exp-left">
-                            <div class="exp-icon">${getCategorySvg(item.category, 18)}</div>
-                            <div class="exp-info">
-                                <div class="exp-title">${escapeHtml(item.title)}</div>
-                                <div class="exp-meta">
-                                    <span>${niceDate}</span>
-                                    <span>•</span>
-                                    <span>${escapeHtml(item.category)}</span>
-                                    <span>•</span>
-                                    <span>${escapeHtml(item.payment)}</span>
-                                    ${hasImg ? `<span class="badge-receipt" onclick="event.stopPropagation(); viewReceipt('${item.id}', 'active')">${UI_SVGS.cameraSmall} Receipt</span>` : ''}
-                                </div>
-                                ${item.note ? `<div class="exp-note">${escapeHtml(item.note)}</div>` : ''}
-                            </div>
-                        </div>
-                        <div class="exp-right">
-                            <div class="exp-amount">${formatMoney(item.amount)}</div>
-                            <div class="exp-actions">
-                                <button class="icon-btn" title="Edit" onclick="event.stopPropagation(); openExpenseModal('${item.id}')">
-                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                        <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/>
-                                        <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/>
-                                    </svg>
-                                </button>
-                                <button class="icon-btn del" title="Delete" onclick="event.stopPropagation(); deleteExpense('${item.id}')">
+                          <div class="expense-item" onclick="openExpenseDetail('${escapeJsAttr(item.id)}', 'active')">
+        <div class="exp-left">
+          <div class="exp-icon">${getCategorySvg(item.category, 18)}</div>
+          <div class="exp-info">
+            <div class="exp-title">${escapeHtml(item.title)}</div>
+            <div class="exp-meta">
+              <span>${niceDate}</span>
+              <span>•</span>
+              <span>${escapeHtml(item.category)}</span>
+              <span>•</span>
+              <span>${escapeHtml(item.payment)}</span>
+              ${hasImg ? `<span class="badge-receipt" onclick="event.stopPropagation(); viewReceipt('${escapeJsAttr(item.id)}', 'active')">${UI_SVGS.cameraSmall} Receipt</span>` : ''}
+            </div>
+            ${item.note ? `<div class="exp-note">${escapeHtml(item.note)}</div>` : ''}
+          </div>
+        </div>
+        <div class="exp-right">
+          <div class="exp-amount">${formatMoney(item.amount)}</div>
+          <div class="exp-actions">
+            <button class="icon-btn" title="Edit" onclick="event.stopPropagation(); openExpenseModal('${escapeJsAttr(item.id)}')">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/>
+                <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/>
+              </svg>
+            </button>
+            <button class="icon-btn del" title="Delete" onclick="event.stopPropagation(); deleteExpense('${escapeJsAttr(item.id)}')">
                                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                         <polyline points="3 6 5 6 21 6"/>
                                         <path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6m5 0V4a1 1 0 011-1h2a1 1 0 011 1v2"/>
@@ -7130,49 +7577,50 @@ a,
 
 
                     return `
-                        <div class="history-month-card">
-                            <div class="history-summary" onclick="toggleHistoryMonth('${mGroup.ym}')">
-                                <div>
-                                    <div class="history-period">
-                                        <span>${escapeHtml(mGroup.monthOnlyLabel)}</span>
-                                        <span class="cycle-tag">${mGroup.ym}</span>
-                                    </div>
-                                    <div class="history-sub">${mGroup.items.length} ${mGroup.items.length === 1 ? 'receipt' : 'receipts'} • ${mGroup.receiptCount} photos</div>
-                                </div>
-                                <div class="history-right">
-                                    <div class="history-total">${formatMoney(mGroup.total)}</div>
-                                    <div class="history-chevron">${isMonthOpen ? 'Hide receipts ▴' : 'Tap for receipts ▾'}</div>
-                                </div>
-                            </div>
-                            <div class="history-details ${isMonthOpen ? 'open' : ''}" id="details-ym-${mGroup.ym}">
-                                <div class="history-toolbar">
-                                    <span style="font-size:11px; color:var(--text-muted); text-transform:uppercase; font-weight:700;">Month Actions</span>
-                                    <div class="history-toolbar-actions">
-                                        <button type="button" class="text-action mint" onclick="restoreArchivedMonth('${mGroup.ym}')">Restore to Active</button>
-                                        <button type="button" class="text-action" onclick="exportCSV('ym_${mGroup.ym}')">Export CSV</button>
-                                        <button type="button" class="text-action danger" onclick="deleteArchivedMonth('${mGroup.ym}')">Delete Month</button>
-                                    </div>
-                                </div>
-                                ${catSummaryHtml}
-                                <div style="font-size:11px; color:var(--text-muted); text-transform:uppercase; font-weight:700; padding:6px 0 4px;">Receipts (${mGroup.label})</div>
-                                ${mGroup.items.map(item => {
-                                    const hasImg = itemHasReceipt(item);
-                                    const addedLabel = formatAddedShortLabel(item);
-                                    return `
-                                        <div class="history-mini-item" onclick="openExpenseDetail('${item.id}', '${item._arcId}')">
-                                            <div style="min-width:0; flex:1;">
-                                                <div class="mini-item-title-row">
-                                                    <span class="mini-item-icon">${getCategorySvg(item.category, 14)}</span>
-                                                    <span>${escapeHtml(item.title)}</span>
-                                                    ${hasImg ? `<span class="badge-receipt" onclick="event.stopPropagation(); viewReceipt('${item.id}', '${item._arcId}')">${UI_SVGS.cameraSmall} Receipt</span>` : ''}
-                                                </div>
-                                                <div style="font-size:11px; color:var(--text-muted); margin-top:2px;">
-                                                    Receipt: ${item.date}${addedLabel ? ` • ${addedLabel}` : ''} • ${escapeHtml(item.category)}
-                                                </div>
-                                            </div>
-                                            <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
-                                                <div style="font-family:'JetBrains Mono', monospace; font-weight:700;">${formatMoney(item.amount)}</div>
-                                                <button type="button" class="mini-del-btn" title="Delete archived entry" onclick="event.stopPropagation(); deleteArchivedExpense('${item._arcId}', '${item.id}')">
+                                <div class="history-month-card">
+          <div class="history-summary" onclick="toggleHistoryMonth('${escapeJsAttr(mGroup.ym)}')">
+            <div>
+              <div class="history-period">
+                <span>${escapeHtml(mGroup.monthOnlyLabel)}</span>
+                <span class="cycle-tag">${escapeHtml(mGroup.ym)}</span>
+              </div>
+              <div class="history-sub">${mGroup.items.length} ${mGroup.items.length === 1 ? 'receipt' : 'receipts'} • ${mGroup.receiptCount} photos</div>
+            </div>
+            <div class="history-right">
+              <div class="history-total">${formatMoney(mGroup.total)}</div>
+              <div class="history-chevron">${isMonthOpen ? 'Hide receipts ▴' : 'Tap for receipts ▾'}</div>
+            </div>
+          </div>
+          <div class="history-details ${isMonthOpen ? 'open' : ''}" id="details-ym-${escapeAttr(mGroup.ym)}">
+            <div class="history-toolbar">
+              <span style="font-size:11px; color:var(--text-muted); text-transform:uppercase; font-weight:700;">Month Actions</span>
+              <div class="history-toolbar-actions">
+                <button type="button" class="text-action mint" onclick="restoreArchivedMonth('${escapeJsAttr(mGroup.ym)}')">Restore to Active</button>
+                <button type="button" class="text-action" onclick="exportCSV('ym_${escapeJsAttr(mGroup.ym)}')">Export CSV</button>
+                <button type="button" class="text-action danger" onclick="deleteArchivedMonth('${escapeJsAttr(mGroup.ym)}')">Delete Month</button>
+              </div>
+            </div>
+            ${catSummaryHtml}
+            <div style="font-size:11px; color:var(--text-muted); text-transform:uppercase; font-weight:700; padding:6px 0 4px;">Receipts (${escapeHtml(mGroup.label)})</div>
+            ${mGroup.items.map(item => {
+              const hasImg = itemHasReceipt(item);
+              const addedLabel = formatAddedShortLabel(item);
+              return `
+                <div class="history-mini-item" onclick="openExpenseDetail('${escapeJsAttr(item.id)}', '${escapeJsAttr(item._arcId)}')">
+                  <div style="min-width:0; flex:1;">
+                    <div class="mini-item-title-row">
+                      <span class="mini-item-icon">${getCategorySvg(item.category, 14)}</span>
+                      <span>${escapeHtml(item.title)}</span>
+                      ${hasImg ? `<span class="badge-receipt" onclick="event.stopPropagation(); viewReceipt('${escapeJsAttr(item.id)}', '${escapeJsAttr(item._arcId)}')">${UI_SVGS.cameraSmall} Receipt</span>` : ''}
+                    </div>
+                    <div style="font-size:11px; color:var(--text-muted); margin-top:2px;">
+                      Receipt: ${escapeHtml(item.date)}${addedLabel ? ` • ${escapeHtml(addedLabel)}` : ''} • ${escapeHtml(item.category)}
+                    </div>
+                  </div>
+                  <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
+                    <div style="font-family:'JetBrains Mono', monospace; font-weight:700;">${formatMoney(item.amount)}</div>
+                    <button type="button" class="mini-del-btn" title="Delete archived entry" onclick="event.stopPropagation(); deleteArchivedExpense('${escapeJsAttr(item._arcId)}', '${escapeJsAttr(item.id)}')">
+
                                                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                                         <polyline points="3 6 5 6 21 6"/>
                                                         <path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6m5 0V4a1 1 0 011-1h2a1 1 0 011 1v2"/>
@@ -7188,25 +7636,25 @@ a,
                 }).join('');
 
                 return `
-                    <div class="history-year-card">
-                        <div class="history-year-header" onclick="toggleHistoryYear('${yGroup.year}')">
-                            <div>
-                                <div class="history-year-title">
-                                    <span>${escapeHtml(yGroup.year)}</span>
-                                    <span class="cycle-tag">${monthCount} ${monthCount === 1 ? 'month' : 'months'}</span>
-                                </div>
-                                <div class="history-sub">${yGroup.itemCount} ${yGroup.itemCount === 1 ? 'receipt' : 'receipts'} • ${yGroup.receiptCount} photos</div>
-                            </div>
-                            <div class="history-right">
-                                <div class="history-total">${formatMoney(yGroup.total)}</div>
-                                <div class="history-chevron">${isYearOpen ? 'Hide months ▴' : 'Tap to view months ▾'}</div>
-                            </div>
-                        </div>
-                        <div class="history-year-body ${isYearOpen ? 'open' : ''}" id="year-body-${yGroup.year}">
-                            <div class="history-year-toolbar">
-                                <span style="font-size:11px; color:var(--text-muted); text-transform:uppercase; font-weight:700;">Months in ${escapeHtml(yGroup.year)}</span>
-                                <button type="button" class="text-action" onclick="exportCSV('year_${yGroup.year}')">Export ${escapeHtml(yGroup.year)} CSV</button>
-                            </div>
+                          <div class="history-year-card">
+        <div class="history-year-header" onclick="toggleHistoryYear('${escapeJsAttr(yGroup.year)}')">
+          <div>
+            <div class="history-year-title">
+              <span>${escapeHtml(yGroup.year)}</span>
+              <span class="cycle-tag">${monthCount} ${monthCount === 1 ? 'month' : 'months'}</span>
+            </div>
+            <div class="history-sub">${yGroup.itemCount} ${yGroup.itemCount === 1 ? 'receipt' : 'receipts'} • ${yGroup.receiptCount} photos</div>
+          </div>
+          <div class="history-right">
+            <div class="history-total">${formatMoney(yGroup.total)}</div>
+            <div class="history-chevron">${isYearOpen ? 'Hide months ▴' : 'Tap to view months ▾'}</div>
+          </div>
+        </div>
+        <div class="history-year-body ${isYearOpen ? 'open' : ''}" id="year-body-${escapeAttr(yGroup.year)}">
+          <div class="history-year-toolbar">
+            <span style="font-size:11px; color:var(--text-muted); text-transform:uppercase; font-weight:700;">Months in ${escapeHtml(yGroup.year)}</span>
+            <button type="button" class="text-action" onclick="exportCSV('year_${escapeJsAttr(yGroup.year)}')">Export ${escapeHtml(yGroup.year)} CSV</button>
+          </div>
                             <div class="history-months-stack">
                                 ${monthsHtml}
                             </div>
@@ -7271,11 +7719,17 @@ a,
 
             if (!confirmed) return;
 
-            const targetIds = new Set(mGroup.items.map(i => i.id));
+                        const targetIds = new Set(mGroup.items.map(i => i.id));
             const existingActiveIds = new Set(state.activeExpenses.map(e => e.id));
-            const toRestore = mGroup.items
-                .map(({ _arcId, ...cleanItem }) => cleanItem)
-                .filter(item => !existingActiveIds.has(item.id));
+            const movedAt = Date.now();
+const toRestore = mGroup.items
+.map(({ _arcId, ...cleanItem }) => ({
+...cleanItem,
+updatedAt: movedAt,
+synced: false
+}))
+.filter(item => !existingActiveIds.has(item.id));
+targetIds.forEach(id => markMovedItem(id, 'active'));
 
             state.history.forEach(arc => {
                 arc.items = (arc.items || []).filter(i => !targetIds.has(i.id));
@@ -7313,9 +7767,10 @@ a,
                 cancelText: 'Cancel'
             });
 
-            if (!confirmed) return;
+                        if (!confirmed) return;
 
             const targetIds = new Set(mGroup.items.map(i => i.id));
+            targetIds.forEach(id => markDeletedId(id));
             state.history.forEach(arc => {
                 arc.items = (arc.items || []).filter(i => !targetIds.has(i.id));
                 arc.total = arc.items.reduce((sum, i) => sum + Number(i.amount || 0), 0);
@@ -7360,10 +7815,12 @@ a,
                 cancelText: 'Cancel'
             });
 
-            if (!confirmed) return;
+                        if (!confirmed) return;
 
-                        arc.items = (arc.items || []).filter(i => i.id !== itemId);
+            markDeletedId(itemId);
+            arc.items = (arc.items || []).filter(i => i.id !== itemId);
             cleanupOrphanedReceipt(getReceiptStorageId(target));
+
 
             if (arc.items.length === 0) {
                 state.history = state.history.filter(h => h.id !== arcId);
@@ -7378,136 +7835,233 @@ a,
 
                 // ==================== CUSTOM APP PIN LOCK ====================
         let enteredPinBuffer = '';
+let pinUnlockedThisSession = false;
+let hasShownInitialPinLock = false;
+let isVerifyingPin = false;
 
-        function renderPinDots(isError = false) {
-            const dotsRow = document.getElementById('pinDotsRow');
-            if (!dotsRow) return;
-            const targetLen = Math.max(4, Math.min(6, (state.settings.securityPin || '').length || 4));
-            let html = '';
-            for (let i = 0; i < targetLen; i++) {
-                const filled = i < enteredPinBuffer.length;
-                html += `<span class="pin-dot ${filled ? 'filled' : ''} ${isError ? 'error' : ''}"></span>`;
-            }
-            dotsRow.innerHTML = html;
-        }
+function hasSecurityPin() {
+return Boolean(
+(state?.settings?.securityPinHash && state?.settings?.securityPinSalt) ||
+state?.settings?.securityPin
+);
+}
 
-        function openPinLockScreen() {
-            const savedPin = String(state.settings.securityPin || '');
-            if (!savedPin) return;
-            enteredPinBuffer = '';
-            document.getElementById('pinLockError').innerText = '';
-            document.getElementById('pinLockSub').innerText = `Enter your ${savedPin.length}-digit PIN to unlock PaperTrail.`;
-            renderPinDots(false);
-            document.body.classList.add('locked');
-            document.getElementById('pinLockOverlay').classList.add('open');
-        }
+function getSecurityPinLength() {
+return Math.max(
+4,
+Math.min(6, Number(state?.settings?.securityPinLength) || String(state?.settings?.securityPin || '').length || 4)
+);
+}
 
-        function closePinLockScreen() {
-            enteredPinBuffer = '';
-            const overlay = document.getElementById('pinLockOverlay');
-            if (overlay) overlay.classList.remove('open');
-            const authOverlay = document.getElementById('authOverlay');
-            if (!authOverlay || authOverlay.classList.contains('hidden')) {
-                document.body.classList.remove('locked');
-            }
-        }
+function generatePinSalt() {
+const bytes = new Uint8Array(16);
+crypto.getRandomValues(bytes);
+return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+}
 
-        function handlePinKey(digit) {
-            const savedPin = String(state.settings.securityPin || '');
-            const maxLen = Math.max(4, Math.min(6, savedPin.length || 6));
-            if (enteredPinBuffer.length >= maxLen) return;
+async function hashPin(pin, salt) {
+const data = new TextEncoder().encode(`${salt}:${pin}`);
+const digest = await crypto.subtle.digest('SHA-256', data);
+return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+}
 
-            enteredPinBuffer += String(digit);
-            document.getElementById('pinLockError').innerText = '';
-            renderPinDots(false);
+async function migrateLegacyPlaintextPin() {
+const legacyPin = String(state?.settings?.securityPin || '');
+if (!legacyPin) return false;
+if (state.settings.securityPinHash && state.settings.securityPinSalt) {
+state.settings.securityPin = '';
+return true;
+}
+if (!/^\d{4,6}$/.test(legacyPin) || !window.crypto?.subtle) return false;
+const salt = generatePinSalt();
+const hash = await hashPin(legacyPin, salt);
+state.settings.securityPinHash = hash;
+state.settings.securityPinSalt = salt;
+state.settings.securityPinLength = legacyPin.length;
+state.settings.securityPin = '';
+return true;
+}
 
-            if (savedPin && enteredPinBuffer.length === savedPin.length) {
-                setTimeout(() => submitPinEntry(), 90);
-            }
-        }
+function renderPinDots(isError = false) {
+const dotsRow = document.getElementById('pinDotsRow');
+if (!dotsRow) return;
+const targetLen = getSecurityPinLength();
+let html = '';
+for (let i = 0; i < targetLen; i++) {
+const filled = i < enteredPinBuffer.length;
+html += `<span class="pin-dot ${filled ? 'filled' : ''} ${isError ? 'error' : ''}"></span>`;
+}
+dotsRow.innerHTML = html;
+}
 
-        function handlePinBackspace() {
-            if (!enteredPinBuffer.length) return;
-            enteredPinBuffer = enteredPinBuffer.slice(0, -1);
-            document.getElementById('pinLockError').innerText = '';
-            renderPinDots(false);
-        }
+function openPinLockScreen() {
+if (!hasSecurityPin()) return;
+const pinLen = getSecurityPinLength();
+pinUnlockedThisSession = false;
+hasShownInitialPinLock = true;
+enteredPinBuffer = '';
+document.getElementById('pinLockError').innerText = '';
+document.getElementById('pinLockSub').innerText = `Enter your ${pinLen}-digit PIN to unlock PaperTrail.`;
+renderPinDots(false);
+document.body.classList.add('locked');
+document.getElementById('pinLockOverlay').classList.add('open');
+}
 
-        function submitPinEntry() {
-            const savedPin = String(state.settings.securityPin || '');
-            if (!savedPin) {
-                closePinLockScreen();
-                return;
-            }
-            if (enteredPinBuffer === savedPin) {
-                closePinLockScreen();
-            } else {
-                renderPinDots(true);
-                document.getElementById('pinLockError').innerText = 'Incorrect PIN. Try again.';
-                const card = document.getElementById('pinLockCard');
-                card.classList.remove('pin-shake');
-                void card.offsetWidth;
-                card.classList.add('pin-shake');
-                setTimeout(() => {
-                    enteredPinBuffer = '';
-                    renderPinDots(false);
-                }, 420);
-            }
-        }
+function closePinLockScreen() {
+enteredPinBuffer = '';
+const overlay = document.getElementById('pinLockOverlay');
+if (overlay) overlay.classList.remove('open');
+const authOverlay = document.getElementById('authOverlay');
+if (!authOverlay || authOverlay.classList.contains('hidden')) {
+document.body.classList.remove('locked');
+}
+}
 
-        function lockAppNow() {
-            if (!state.settings.securityPin) return;
-            openPinLockScreen();
-        }
+function handlePinKey(digit) {
+if (isVerifyingPin) return;
+const hasPin = hasSecurityPin();
+const pinLen = getSecurityPinLength();
+const maxLen = hasPin ? pinLen : 6;
+if (enteredPinBuffer.length >= maxLen) return;
 
-        async function saveCustomPin() {
-            const input = document.getElementById('settingsPinInput');
-            if (!input) return;
-            const raw = input.value.trim();
+enteredPinBuffer += String(digit);
+document.getElementById('pinLockError').innerText = '';
+renderPinDots(false);
 
-            if (!/^\d{4,6}$/.test(raw)) {
-                await showAppDialog({
-                    variant: 'warn',
-                    title: 'Invalid PIN Format',
-                    subtitle: '4 to 6 digits required',
-                    message: 'Please enter a numeric PIN that is 4, 5, or 6 digits long.',
-                    confirmText: 'Got It'
-                });
-                input.focus();
-                return;
-            }
+if (hasPin && enteredPinBuffer.length === pinLen) {
+setTimeout(() => { submitPinEntry(); }, 90);
+}
+}
 
-            state.settings.securityPin = raw;
-            input.value = '';
-            renderSettings();
-            await syncStateToCloud();
+function handlePinBackspace() {
+if (isVerifyingPin || !enteredPinBuffer.length) return;
+enteredPinBuffer = enteredPinBuffer.slice(0, -1);
+document.getElementById('pinLockError').innerText = '';
+renderPinDots(false);
+}
 
-            await showAppDialog({
-                variant: 'success',
-                title: 'App PIN Enabled',
-                subtitle: 'Extra security active',
-                message: `Your ${raw.length}-digit PIN is saved. PaperTrail will ask for this PIN each time you open the app.`,
-                confirmText: 'Done'
-            });
-        }
+async function submitPinEntry() {
+if (isVerifyingPin) return;
+if (!hasSecurityPin()) {
+pinUnlockedThisSession = true;
+closePinLockScreen();
+return;
+}
 
-        async function removeCustomPin() {
-            const confirmed = await showAppDialog({
-                variant: 'warn',
-                title: 'Remove App PIN',
-                subtitle: 'Disable PIN lock',
-                message: 'Remove your custom PIN? PaperTrail will open directly once you are signed in.',
-                confirmText: 'Remove PIN',
-                cancelText: 'Cancel'
-            });
-            if (!confirmed) return;
+isVerifyingPin = true;
+let isMatch = false;
+try {
+const savedHash = String(state.settings.securityPinHash || '');
+const savedSalt = String(state.settings.securityPinSalt || '');
+const legacyPin = String(state.settings.securityPin || '');
 
-            state.settings.securityPin = '';
-            const input = document.getElementById('settingsPinInput');
-            if (input) input.value = '';
-            renderSettings();
-            await syncStateToCloud();
-        }
+if (savedHash && savedSalt && window.crypto?.subtle) {
+const enteredHash = await hashPin(enteredPinBuffer, savedSalt);
+isMatch = enteredHash === savedHash;
+} else if (legacyPin) {
+isMatch = enteredPinBuffer === legacyPin;
+}
+} finally {
+isVerifyingPin = false;
+}
+
+if (isMatch) {
+pinUnlockedThisSession = true;
+closePinLockScreen();
+if (state.settings.securityPin) {
+migrateLegacyPlaintextPin().then(migrated => {
+if (migrated) syncStateToCloud();
+}).catch(() => {});
+}
+} else {
+renderPinDots(true);
+document.getElementById('pinLockError').innerText = 'Incorrect PIN. Try again.';
+const card = document.getElementById('pinLockCard');
+card.classList.remove('pin-shake');
+void card.offsetWidth;
+card.classList.add('pin-shake');
+setTimeout(() => {
+enteredPinBuffer = '';
+renderPinDots(false);
+}, 420);
+}
+}
+
+function lockAppNow() {
+if (!hasSecurityPin()) return;
+openPinLockScreen();
+}
+
+async function saveCustomPin() {
+const input = document.getElementById('settingsPinInput');
+if (!input) return;
+const raw = input.value.trim();
+
+if (!/^\d{4,6}$/.test(raw)) {
+await showAppDialog({
+variant: 'warn',
+title: 'Invalid PIN Format',
+subtitle: '4 to 6 digits required',
+message: 'Please enter a numeric PIN that is 4, 5, or 6 digits long.',
+confirmText: 'Got It'
+});
+input.focus();
+return;
+}
+
+if (!window.crypto?.subtle) {
+await showAppDialog({
+variant: 'danger',
+title: 'Secure Hashing Unavailable',
+subtitle: 'HTTPS required',
+message: 'Your browser cannot hash the PIN outside a secure (HTTPS/localhost) context. Open PaperTrail over HTTPS and try again.',
+confirmText: 'OK'
+});
+return;
+}
+
+const salt = generatePinSalt();
+state.settings.securityPinHash = await hashPin(raw, salt);
+state.settings.securityPinSalt = salt;
+state.settings.securityPinLength = raw.length;
+state.settings.securityPin = '';
+pinUnlockedThisSession = true;
+hasShownInitialPinLock = true;
+input.value = '';
+renderSettings();
+await syncStateToCloud();
+
+await showAppDialog({
+variant: 'success',
+title: 'App PIN Enabled',
+subtitle: 'Extra security active',
+message: `Your ${raw.length}-digit PIN is saved securely as a salted hash. PaperTrail will ask for this PIN each time you open the app.`,
+confirmText: 'Done'
+});
+}
+
+async function removeCustomPin() {
+const confirmed = await showAppDialog({
+variant: 'warn',
+title: 'Remove App PIN',
+subtitle: 'Disable PIN lock',
+message: 'Remove your custom PIN? PaperTrail will open directly once you are signed in.',
+confirmText: 'Remove PIN',
+cancelText: 'Cancel'
+});
+if (!confirmed) return;
+
+state.settings.securityPin = '';
+state.settings.securityPinHash = '';
+state.settings.securityPinSalt = '';
+state.settings.securityPinLength = 0;
+pinUnlockedThisSession = true;
+hasShownInitialPinLock = false;
+const input = document.getElementById('settingsPinInput');
+if (input) input.value = '';
+renderSettings();
+await syncStateToCloud();
+}
 
         async function handleForgotPinSignOut() {
             const confirmed = await showAppDialog({
@@ -7541,30 +8095,44 @@ a,
         });
 
         let isPickingReceipt = false;
+window.setPickingReceipt = (val) => { isPickingReceipt = Boolean(val); };
 
-        // Locks immediately the moment you swipe home or switch apps
-        document.addEventListener('visibilitychange', () => {
-            if (document.hidden) {
-                if (!isPickingReceipt && currentUser && state.settings.securityPin) {
-                    openPinLockScreen();
-                }
-            } else {
-                // Resets as soon as you return from the camera/photos (even if you tap Cancel)
-                isPickingReceipt = false;
-            }
-        });
+// Locks immediately when switching apps and closes open dialogs so no data sits above the PIN overlay
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    if (!isPickingReceipt && currentUser && hasSecurityPin()) {
+      if (document.getElementById('appDialogModal')?.classList.contains('open')) {
+        resolveAppDialog(false);
+      }
+      ['receiptViewerModal', 'expenseDetailModal', 'subscriptionModal', 'expenseModal'].forEach(id => {
+        if (document.getElementById(id)?.classList.contains('open')) closeModal(id);
+      });
+      openPinLockScreen();
+    }
+  } else {
+    isPickingReceipt = false;
+  }
+});
+
+// Fallback reset if user cancels a file dialog on desktop without triggering visibilitychange
+window.addEventListener('focus', () => {
+  if (isPickingReceipt) {
+    setTimeout(() => { isPickingReceipt = false; }, 600);
+  }
+});
+
 
         // ==================== SETTINGS RENDERING & ACTIONS ====================
                         function renderSettings() {
             const currentTheme = state.settings.theme || localStorage.getItem('papertrail_theme') || 'dark';
             applyTheme(currentTheme);
 
-            const hasPin = Boolean(state.settings.securityPin);
-            const pinBadge = document.getElementById('pinStatusBadge');
-            const pinManageRow = document.getElementById('pinManageRow');
-            const pinInput = document.getElementById('settingsPinInput');
-            if (pinBadge) {
-                pinBadge.innerText = hasPin ? `Active (${state.settings.securityPin.length}-Digit)` : 'Off';
+            const hasPin = hasSecurityPin();
+const pinBadge = document.getElementById('pinStatusBadge');
+const pinManageRow = document.getElementById('pinManageRow');
+const pinInput = document.getElementById('settingsPinInput');
+if (pinBadge) {
+pinBadge.innerText = hasPin ? `Active (${getSecurityPinLength()}-Digit)` : 'Off';
                 pinBadge.style.color = hasPin ? 'var(--mint)' : '';
                 pinBadge.style.borderColor = hasPin ? 'var(--accent-border)' : '';
                 pinBadge.style.background = hasPin ? 'var(--accent-soft)' : '';
@@ -7627,42 +8195,96 @@ a,
                 }
             });
 
-            if (archiveOut.length > 0) {
-                const arcTotal = archiveOut.reduce((s, e) => s + Number(e.amount), 0);
-                state.history.unshift({
-                    id: 'arc_' + Date.now(),
-                    mode: newMode === 'weekly' ? 'monthly' : 'weekly',
-                    label: state.activeCycleLabel || 'Previous Expenses',
-                    start: state.activeCycleStart,
-                    end: state.activeCycleEnd,
-                    archivedAt: new Date().toISOString(),
-                    total: arcTotal,
-                    items: archiveOut
-                });
-            }
+              if (archiveOut.length > 0) {
+    const movedAt = Date.now();
+    const arcId = 'arc_' + movedAt;
+    const archivedItems = archiveOut.map(e => ({ ...e, updatedAt: movedAt, synced: false }));
+    const arcTotal = archivedItems.reduce((s, e) => s + Number(e.amount || 0), 0);
+    archivedItems.forEach(e => {
+      if (e && e.id) markMovedItem(e.id, arcId);
+    });
+    state.history.unshift({
+      id: arcId,
+      mode: newMode === 'weekly' ? 'monthly' : 'weekly',
+      label: state.activeCycleLabel || 'Previous Expenses',
+      start: state.activeCycleStart,
+      end: state.activeCycleEnd,
+      archivedAt: new Date().toISOString(),
+      total: arcTotal,
+      items: archivedItems
+    });
+    showRolloverBanner(`Moved ${archivedItems.length} out-of-cycle ${archivedItems.length === 1 ? 'expense' : 'expenses'} (${formatMoney(arcTotal)}) to History.`, true);
+  }
 
-            state.activeExpenses = keep;
-            state.activeCycleKey = newCycle.key;
-            state.activeCycleLabel = newCycle.label;
-            state.activeCycleStart = newCycle.start;
-            state.activeCycleEnd = newCycle.end;
+  state.activeExpenses = keep;
+  state.activeCycleKey = newCycle.key;
+  state.activeCycleLabel = newCycle.label;
+  state.activeCycleStart = newCycle.start;
+  state.activeCycleEnd = newCycle.end;
+  if (hasInitialCloudSync) {
+    syncSubscriptionsWithCycles();
+  }
 
-            syncStateToCloud();
+  syncStateToCloud();
+
             renderSettings();
             renderDashboard();
             renderProfile();
         }
 
         function updateWeekStart(val) {
-            state.settings.weekStartsOn = Number(val);
-            const newCycle = getCycleInfoForDate(new Date(), 'weekly', state.settings.weekStartsOn);
-            state.activeCycleKey = newCycle.key;
-            state.activeCycleLabel = newCycle.label;
-            state.activeCycleStart = newCycle.start;
-            state.activeCycleEnd = newCycle.end;
-            syncStateToCloud();
-            renderDashboard();
-        }
+  const nextStart = Number(val);
+  if (state.settings.weekStartsOn === nextStart) return;
+  state.settings.weekStartsOn = nextStart;
+  if (state.settings.cycleMode !== 'weekly') {
+    syncStateToCloud();
+    return;
+  }
+  const newCycle = getCycleInfoForDate(new Date(), 'weekly', state.settings.weekStartsOn);
+
+  const keep = [];
+  const archiveOut = [];
+  state.activeExpenses.forEach(exp => {
+    if (exp.date >= newCycle.start && exp.date <= newCycle.end) {
+      keep.push(exp);
+    } else {
+      archiveOut.push(exp);
+    }
+  });
+
+  if (archiveOut.length > 0) {
+    const movedAt = Date.now();
+    const arcId = 'arc_' + movedAt;
+    const archivedItems = archiveOut.map(e => ({ ...e, updatedAt: movedAt, synced: false }));
+    const arcTotal = archivedItems.reduce((s, e) => s + Number(e.amount || 0), 0);
+    archivedItems.forEach(e => {
+      if (e && e.id) markMovedItem(e.id, arcId);
+    });
+    state.history.unshift({
+      id: arcId,
+      mode: 'weekly',
+      label: state.activeCycleLabel || 'Previous Week',
+      start: state.activeCycleStart,
+      end: state.activeCycleEnd,
+      archivedAt: new Date().toISOString(),
+      total: arcTotal,
+      items: archivedItems
+    });
+    showRolloverBanner(`Moved ${archivedItems.length} out-of-cycle ${archivedItems.length === 1 ? 'expense' : 'expenses'} (${formatMoney(arcTotal)}) to History.`, true);
+  }
+
+state.activeExpenses = keep;
+state.activeCycleKey = newCycle.key;
+state.activeCycleLabel = newCycle.label;
+state.activeCycleStart = newCycle.start;
+state.activeCycleEnd = newCycle.end;
+if (hasInitialCloudSync) {
+syncSubscriptionsWithCycles();
+}
+syncStateToCloud();
+renderDashboard();
+renderProfile();
+}
 
         function updateBudgetTarget(val) {
             state.settings.budgetTarget = Math.max(0, Number(val) || 0);
@@ -7705,16 +8327,27 @@ a,
 
             if (!confirmed) return;
 
-            state.history.unshift({
-                id: 'arc_' + Date.now(),
-                mode: state.settings.cycleMode,
-                label: `${state.activeCycleLabel} (Closed Early)`,
-                start: state.activeCycleStart,
-                end: state.activeCycleEnd,
-                archivedAt: new Date().toISOString(),
-                total,
-                items: [...state.activeExpenses]
-            });
+              const movedAt = Date.now();
+  const arcId = 'arc_' + movedAt;
+  const archivedItems = state.activeExpenses.map(item => ({
+    ...item,
+    updatedAt: movedAt,
+    synced: false
+  }));
+  archivedItems.forEach(item => {
+    if (item && item.id) markMovedItem(item.id, arcId);
+  });
+  state.history.unshift({
+    id: arcId,
+    mode: state.settings.cycleMode,
+    label: `${state.activeCycleLabel} (Closed Early)`,
+    start: state.activeCycleStart,
+    end: state.activeCycleEnd,
+    archivedAt: new Date().toISOString(),
+    total,
+    items: archivedItems
+  });
+
 
             state.activeExpenses = [];
             syncStateToCloud();
@@ -7758,7 +8391,7 @@ a,
             const presetGrid = document.getElementById('avatarPresetGrid');
             if (presetGrid) {
                 presetGrid.innerHTML = AVATAR_PRESETS.map(preset => `
-                    <button type="button" class="avatar-preset-btn ${selectedPresetId === preset.id ? 'selected' : ''}" title="${escapeAttr(preset.id)}" onclick="selectAvatarPreset('${escapeAttr(preset.id)}')">
+                    <button type="button" class="avatar-preset-btn ${selectedPresetId === preset.id ? 'selected' : ''}" title="${escapeAttr(preset.id)}" onclick="selectAvatarPreset('${escapeJsAttr(preset.id)}')">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${preset.svg}</svg>
                     </button>
                 `).join('');
@@ -8243,13 +8876,8 @@ a,
                     const scannedYear = Number(result.date.slice(0, 4));
                     let normalizedDate = result.date;
 
-                    if (scannedYear < currentYear) {
-                        const thisYearCandidate = `${currentYear}${result.date.slice(4)}`;
-                        if (thisYearCandidate <= toLocalDateStr(now)) {
-                            normalizedDate = thisYearCandidate;
-                        } else {
-                            scannedDateNote = ` (check year: ${result.date})`;
-                        }
+                                        if (scannedYear < currentYear) {
+                        scannedDateNote = ` (check year: ${result.date})`;
                     }
 
                     dateEl.value = normalizedDate;
@@ -8525,9 +9153,14 @@ a,
             receiptExplicitlyRemoved = false;
             handlePaymentChange('Apple Pay');
             toggleSplitMode(false);
-            document.getElementById('splitToggleRow').style.display = editId ? 'none' : 'flex';
+                        document.getElementById('splitToggleRow').style.display = editId ? 'none' : 'flex';
             document.getElementById('editExpenseSource').value = sourceId || 'active';
+            if (document.getElementById('expSubRenewalDate')) {
+                document.getElementById('expSubRenewalDate').value = '';
+            }
+            setExpenseSubFrequency('monthly');
             renderQuickMerchantChips(Boolean(editId));
+
 
             if (editId) {
                 let item = null;
@@ -8736,23 +9369,24 @@ a,
                         queueReceiptUpload(sharedReceiptId, pendingReceiptDataUrl, baseTs);
                     }
 
-                    validSplits.reverse().forEach((sp, idx) => {
-                        const splitId = `exp_${baseTs}_${idx}`;
-                        const combinedNote = [sp.note, note].filter(Boolean).join(' • ') || `Split receipt (${formatMoney(amount)} total)`;
-                                                const entryObj = {
-                            id: splitId,
-                            ...(sharedReceiptId ? { receiptId: sharedReceiptId } : {}),
-                            amount: sp.amount,
-                            title,
-                            category: sp.category,
-                            date,
-                            addedDate: todayAddedStr,
-                            payment,
-                            note: combinedNote,
-                            hasReceipt,
-                            synced: false,
-                            createdAt: baseTs + idx
-                        };
+                          validSplits.reverse().forEach((sp, idx) => {
+        const splitId = `exp_${baseTs}_${idx}`;
+        const combinedNote = [sp.note, note].filter(Boolean).join(' • ') || `Split receipt (${formatMoney(amount)} total)`;
+        const entryObj = {
+          id: splitId,
+          ...(sharedReceiptId ? { receiptId: sharedReceiptId } : {}),
+          amount: sp.amount,
+          title,
+          category: sp.category,
+          date,
+          addedDate: todayAddedStr,
+          payment,
+          note: combinedNote,
+          hasReceipt,
+          synced: false,
+          createdAt: baseTs + idx,
+          updatedAt: baseTs + idx
+        };
 
                         if (routeToHistory) {
                             routedBucket = upsertExpenseIntoHistoryByReceiptDate(entryObj);
@@ -8797,14 +9431,28 @@ a,
                 const previousReceiptId = getReceiptStorageId(existingEntry);
                 let resolvedReceiptId = previousReceiptId || expenseId;
 
-                                if (pendingReceiptDataUrl) {
-                    // If editing one line of a shared split and replacing its photo with a new image,
-                    // give this line its own receipt doc so sibling split lines keep the original receipt.
-                    if (existingEntry && existingEntry.receiptId && receiptCache[existingEntry.receiptId] && receiptCache[existingEntry.receiptId] !== pendingReceiptDataUrl) {
-                        resolvedReceiptId = expenseId;
-                    }
-                    queueReceiptUpload(resolvedReceiptId, pendingReceiptDataUrl, Date.now());
+                                 if (pendingReceiptDataUrl) {
+                    const isUnchangedExisting = Boolean(
+                        existingEntry &&
+                        previousReceiptId &&
+                        receiptCache[previousReceiptId] === pendingReceiptDataUrl
+                    );
+                            if (!isUnchangedExisting) {
+          // If any sibling split line shares existingEntry.receiptId, allocate a new doc id even if cache is empty
+          if (existingEntry && existingEntry.receiptId && existingEntry.receiptId !== expenseId) {
+            const siblingSharesReceipt = [
+              ...state.activeExpenses,
+              ...state.history.flatMap(arc => arc.items || [])
+            ].some(entry => entry && entry.id !== expenseId && getReceiptStorageId(entry) === existingEntry.receiptId);
+            if (siblingSharesReceipt) {
+              resolvedReceiptId = expenseId;
+            }
+          }
+          queueReceiptUpload(resolvedReceiptId, pendingReceiptDataUrl, Date.now());
+        }
+
                 }
+
 
                 const receiptFieldUpdate = {
                     receiptId: (hasReceipt && resolvedReceiptId !== expenseId) ? resolvedReceiptId : null
@@ -8823,22 +9471,24 @@ a,
                     }
                     state.history = state.history.filter(h => (h.items || []).length > 0);
 
-                                        const updatedEntry = {
-                        ...(existingItem || { id: editId, createdAt: Date.now(), addedDate: todayAddedStr }),
-                        ...receiptFieldUpdate,
-                        amount,
-                        title,
-                        category,
-                        date,
-                        payment,
-                        note,
-                        hasReceipt,
-                        synced: false
-                    };
-                    if (!updatedEntry.receiptId) delete updatedEntry.receiptId;
+                        const updatedEntry = {
+...(existingItem || { id: editId, createdAt: Date.now(), addedDate: todayAddedStr }),
+...receiptFieldUpdate,
+amount,
+title,
+category,
+date,
+payment,
+note,
+hasReceipt,
+updatedAt: Date.now(),
+synced: false
+};
+if (!updatedEntry.receiptId) delete updatedEntry.receiptId;
 
-                                        if (!routeToHistory) {
-                        state.activeExpenses.unshift(updatedEntry);
+if (!routeToHistory) {
+markMovedItem(updatedEntry.id, 'active');
+state.activeExpenses.unshift(updatedEntry);
                         if (previousReceiptId && (!hasReceipt || previousReceiptId !== resolvedReceiptId)) cleanupOrphanedReceipt(previousReceiptId);
                         closeModal('expenseModal');
                         switchView('dashboard');
@@ -8858,18 +9508,19 @@ a,
                 if (editId) {
                     const idx = state.activeExpenses.findIndex(item => item.id === editId);
                     if (idx !== -1) {
-                                                const updatedEntry = {
-                            ...state.activeExpenses[idx],
-                            ...receiptFieldUpdate,
-                            amount,
-                            title,
-                            category,
-                            date,
-                            payment,
-                            note,
-                            hasReceipt,
-                            synced: false
-                        };
+                             const updatedEntry = {
+...state.activeExpenses[idx],
+...receiptFieldUpdate,
+amount,
+title,
+category,
+date,
+payment,
+note,
+hasReceipt,
+updatedAt: Date.now(),
+synced: false
+};
                         if (!updatedEntry.receiptId) delete updatedEntry.receiptId;
 
                             if (routeToHistory) {
@@ -8888,45 +9539,70 @@ a,
                             if (previousReceiptId && (!hasReceipt || previousReceiptId !== resolvedReceiptId)) cleanupOrphanedReceipt(previousReceiptId);
                         }
                     }
-                } else {
-                                        const newEntry = {
-                        id: expenseId,
-                        amount,
-                        title,
-                        category,
-                        date,
-                        addedDate: todayAddedStr,
-                        payment,
-                        note,
-                        hasReceipt,
-                        synced: false,
-                        createdAt: Date.now()
-                    };
-
-                        if (routeToHistory) {
-                        const bucket = upsertExpenseIntoHistoryByReceiptDate(newEntry);
-                        expandedHistoryYears.add(bucket.year);
-                        expandedHistoryMonths.add(bucket.ym);
-                        closeModal('expenseModal');
-                        renderDashboard();
-                        if (document.getElementById('view-history').classList.contains('active')) renderHistory();
-                        showRolloverBanner(`Filed under History → ${bucket.year} → ${bucket.label}.`, true);
-                                                if (category === 'Subscriptions' && document.getElementById('expSubRecurring')?.checked) {
-                            const subFreq = document.getElementById('btnExpSubYearly')?.classList.contains('active') ? 'yearly' : 'monthly';
-                            const subRenewalDate = document.getElementById('expSubRenewalDate')?.value || date;
-                            upsertSubscriptionRule({ amount, title, payment, note, frequency: subFreq, renewalDate: subRenewalDate });
-                        }
-                        await syncStateToCloud();
-                        return;
-                    } else if (category === 'Subscriptions' && document.getElementById('expSubRecurring')?.checked) {
-                        const subFreq = document.getElementById('btnExpSubYearly')?.classList.contains('active') ? 'yearly' : 'monthly';
-                        const subRenewalDate = document.getElementById('expSubRenewalDate')?.value || date;
-                        upsertSubscriptionRule({ amount, title, payment, note, frequency: subFreq, renewalDate: subRenewalDate });
-                        syncSubscriptionsWithCycles();
                     } else {
-                        state.activeExpenses.unshift(newEntry);
-                    }
-                }
+      const nowTs = Date.now();
+      const newEntry = {
+        id: expenseId,
+        amount,
+        title,
+        category,
+        date,
+        addedDate: todayAddedStr,
+        payment,
+        note,
+        hasReceipt,
+        synced: false,
+        createdAt: nowTs,
+        updatedAt: nowTs
+      };
+
+      if (routeToHistory) {
+        if (category === 'Subscriptions' && document.getElementById('expSubRecurring')?.checked) {
+          const subFreq = document.getElementById('btnExpSubYearly')?.classList.contains('active') ? 'yearly' : 'monthly';
+          const subRenewalDate = document.getElementById('expSubRenewalDate')?.value || date;
+          const savedRule = upsertSubscriptionRule({ amount, title, payment, note, frequency: subFreq, renewalDate: subRenewalDate });
+          newEntry.isSubscription = true;
+          newEntry.subRuleId = savedRule.id;
+        }
+        const bucket = upsertExpenseIntoHistoryByReceiptDate(newEntry);
+        expandedHistoryYears.add(bucket.year);
+        expandedHistoryMonths.add(bucket.ym);
+        closeModal('expenseModal');
+        renderDashboard();
+        if (document.getElementById('view-history').classList.contains('active')) renderHistory();
+        showRolloverBanner(`Filed under History → ${bucket.year} → ${bucket.label}.`, true);
+        await syncStateToCloud();
+        return;
+      } else if (category === 'Subscriptions' && document.getElementById('expSubRecurring')?.checked) {
+        const subFreq = document.getElementById('btnExpSubYearly')?.classList.contains('active') ? 'yearly' : 'monthly';
+        const subRenewalDate = document.getElementById('expSubRenewalDate')?.value || date;
+        const savedRule = upsertSubscriptionRule({ amount, title, payment, note, frequency: subFreq, renewalDate: subRenewalDate });
+        syncSubscriptionsWithCycles();
+        const createdCharge = state.activeExpenses.find(
+          e => e.subRuleId === savedRule.id && e.isSubscription
+        );
+        if (createdCharge) {
+          if (hasReceipt) {
+            const oldReceiptId = getReceiptStorageId(createdCharge);
+            createdCharge.hasReceipt = true;
+            createdCharge.receiptId = expenseId;
+            createdCharge.updatedAt = Date.now();
+            createdCharge.synced = false;
+            if (oldReceiptId && oldReceiptId !== expenseId) {
+              cleanupOrphanedReceipt(oldReceiptId);
+            }
+          }
+        } else {
+          // Renewal date fell outside the current cycle — keep the logged expense & its receipt instead of deleting it
+          newEntry.isSubscription = true;
+          newEntry.subRuleId = savedRule.id;
+          state.activeExpenses.unshift(newEntry);
+        }
+      } else {
+        state.activeExpenses.unshift(newEntry);
+      }
+    }
+
 
                 closeModal('expenseModal');
                 switchView('dashboard');
@@ -8962,12 +9638,14 @@ a,
                 cancelText: 'Cancel'
             });
 
-            if (!confirmed) return;
+                        if (!confirmed) return;
 
+            markDeletedId(id);
             state.activeExpenses = state.activeExpenses.filter(e => e.id !== id);
             cleanupOrphanedReceipt(getReceiptStorageId(target));
             renderDashboard();
             await syncStateToCloud();
+
         }
 
                 async function fetchReceiptDataUrl(itemId, legacyInline = null) {
@@ -9182,9 +9860,10 @@ a,
                 anchorDay,
                 payment: payment || 'Apple Pay',
                 note: (note || '').trim(),
-                active: true,
-                synced: false
-            };
+                    active: true,
+    updatedAt: Date.now(),
+    synced: false
+  };
 
             if (existingIdx >= 0) {
                 state.subscriptions[existingIdx] = ruleData;
@@ -9271,7 +9950,7 @@ a,
                 const monthlyEquiv = isYearly ? `${formatMoney(Number(rule.amount || 0) / 12)}/mo` : '';
 
                 return `
-                    <div class="sub-item" onclick="openSubscriptionModal('${escapeAttr(rule.id)}')">
+                    <div class="sub-item" onclick="openSubscriptionModal('${escapeJsAttr(rule.id)}')">
                         <div class="exp-left">
                             <div class="sub-icon">${getCategorySvg('Subscriptions', 18)}</div>
                             <div class="exp-info">
@@ -9293,13 +9972,13 @@ a,
                                 ${monthlyEquiv ? `<div class="sub-equiv">${monthlyEquiv}</div>` : ''}
                             </div>
                             <div class="exp-actions">
-                                <button type="button" class="icon-btn" title="Edit Subscription" onclick="event.stopPropagation(); openSubscriptionModal('${escapeAttr(rule.id)}')">
+                                <button type="button" class="icon-btn" title="Edit Subscription" onclick="event.stopPropagation(); openSubscriptionModal('${escapeJsAttr(rule.id)}')">
                                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                         <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/>
                                         <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/>
                                     </svg>
                                 </button>
-                                <button type="button" class="icon-btn del" title="Remove Subscription" onclick="event.stopPropagation(); deleteSubscriptionRule('${escapeAttr(rule.id)}')">
+                                <button type="button" class="icon-btn del" title="Remove Subscription" onclick="event.stopPropagation(); deleteSubscriptionRule('${escapeJsAttr(rule.id)}')">
                                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                         <polyline points="3 6 5 6 21 6"/>
                                         <path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6m5 0V4a1 1 0 011-1h2a1 1 0 011 1v2"/>
@@ -9435,7 +10114,11 @@ a,
 
             if (!confirmed) return;
 
-            state.subscriptions = (state.subscriptions || []).filter(r => r.id !== ruleId);
+            markDeletedId(ruleId);
+state.activeExpenses
+  .filter(e => e.subRuleId === ruleId)
+  .forEach(e => markDeletedId(e.id));
+state.subscriptions = (state.subscriptions || []).filter(r => r.id !== ruleId);
             state.activeExpenses = state.activeExpenses.filter(e => e.subRuleId !== ruleId);
 
             renderDashboard();
@@ -9572,13 +10255,13 @@ a,
             const headers = ['Period', 'Date', 'Merchant', 'Category', 'Amount', 'Payment Method', 'Note', 'Has Receipt'];
             const csvLines = [headers.join(',')];
 
-            rows.forEach(r => {
+                        rows.forEach(r => {
                 const line = [
                     csvCell(r.period),
                     csvCell(r.date),
                     csvCell(r.title),
                     csvCell(r.category),
-                    Number(r.amount).toFixed(2),
+                    Number(r.amount || 0).toFixed(2),
                     csvCell(r.payment),
                     csvCell(r.note || ''),
                     (r.hasReceipt || r.receipt) ? 'Yes' : 'No'
@@ -9586,7 +10269,7 @@ a,
                 csvLines.push(line.join(','));
             });
 
-            const blob = new Blob([csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+            const blob = new Blob(['\uFEFF' + csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
@@ -9594,17 +10277,19 @@ a,
             document.body.appendChild(a);
             a.click();
             a.remove();
-            URL.revokeObjectURL(url);
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+
         }
 
         function csvCell(val) {
-            const s = String(val ?? '').replace(/"/g, '""');
-            return `"${s}"`;
-        }
+  let s = String(val ?? '');
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  return `"${s.replace(/"/g, '""')}"`;
+}
 
                            function updateStorageMeter() {
             if (!currentUser) return;
-            const photoValues = Object.values(receiptCache);
+                        const photoValues = Object.values(receiptCache).filter(Boolean);
             const photoBytes = photoValues.reduce((sum, val) => sum + (val ? val.length : 0), 0);
             const mb = (photoBytes / (1024 * 1024)).toFixed(2);
             const kb = (photoBytes / 1024).toFixed(0);
@@ -9682,13 +10367,15 @@ a,
 
             if (!confirmed) return;
 
-            for (const id of clearableIds) {
+                        for (const id of clearableIds) {
                 delete receiptCache[id];
                 await ReceiptVaultDB.remove(currentUser.uid, id).catch(() => {});
             }
             saveLocalDeviceCache();
+            updateStorageMeter();
 
             await showAppDialog({
+
                 variant: 'success',
                 title: 'Photo Cache Cleared',
                 subtitle: 'Device storage freed',
@@ -9735,16 +10422,43 @@ a,
                     .map(item => getReceiptStorageId(item))
             ].filter(Boolean));
 
-                        const preservedTheme = state.settings.theme;
-            state = createDefaultState();
-            state.settings.theme = preservedTheme;
-            receiptCache = {};
-            pendingReceiptIds.clear();
-            receiptIdsToDelete.forEach(id => cleanupOrphanedReceipt(id));
-            checkAndRolloverCycle(false);
-            saveLocalDeviceCache();
-            await syncStateToCloud();
-            renderDashboard();
+               const preResetStart = state.activeCycleStart;
+  const preResetEnd = state.activeCycleEnd;
+  const activeSubChargeIdsToSuppress = state.activeExpenses
+    .filter(e => e && isSubscriptionEntry(e) && e.id)
+    .map(e => e.id);
+  const preservedSettings = { ...state.settings };
+  const preservedSubscriptions = Array.isArray(state.subscriptions)
+    ? state.subscriptions.map(s => ({ ...s }))
+    : [];
+
+  state = createDefaultState();
+  state.settings = preservedSettings;
+  state.subscriptions = preservedSubscriptions;
+  state.clearedAt = Date.now();
+  // Suppress only this cycle's subscription charges so the wiped trail stays at $0.00 while future renewals keep working
+  activeSubChargeIdsToSuppress.forEach(id => markDeletedId(id));
+  preservedSubscriptions.forEach(rule => {
+    if (
+      rule && rule.id &&
+      rule.renewalDate && /^\d{4}-\d{2}-\d{2}$/.test(rule.renewalDate) &&
+      preResetStart && preResetEnd &&
+      rule.renewalDate >= preResetStart && rule.renewalDate <= preResetEnd
+    ) {
+      markDeletedId(`sub_${rule.id}_${rule.renewalDate.slice(0, 7)}`);
+    }
+  });
+
+  receiptCache = {};
+  pendingReceiptIds.clear();
+  receiptIdsToDelete.forEach(id => cleanupOrphanedReceipt(id));
+  checkAndRolloverCycle(false);
+  saveLocalDeviceCache();
+  updateStorageMeter();
+  await syncStateToCloud();
+  renderDashboard();
+
+
 
             await showAppDialog({
                 variant: 'success',
@@ -9764,11 +10478,181 @@ a,
                 .replace(/'/g, '&#39;');
         }
 
-        function escapeAttr(str) {
-            return String(str ?? '')
-                .replace(/\\/g, '\\\\')
-                .replace(/'/g, "\\'")
-                .replace(/"/g, '&quot;');
+                function escapeAttr(str) {
+return escapeHtml(str);
+}
+
+function escapeJsAttr(str) {
+return String(str ?? '')
+.replace(/&/g, '&amp;')
+.replace(/</g, '&lt;')
+.replace(/>/g, '&gt;')
+.replace(/\\/g, '\\\\')
+.replace(/'/g, "\\'")
+.replace(/"/g, '&quot;')
+.replace(/\r/g, '\\r')
+.replace(/\n/g, '\\n')
+.replace(/\u2028/g, '\\u2028')
+.replace(/\u2029/g, '\\u2029');
+}
+
+
+                async function recoverOrphanedCloudReceipts() {
+            if (!currentUser) return;
+            const btn = document.getElementById('recoverReceiptsBtn');
+            const origLabel = btn ? btn.innerText : 'Recover Cloud Receipts';
+
+            try {
+                if (btn) { btn.disabled = true; btn.innerText = 'Checking vault...'; }
+
+                                // 1. Find any already-recovered "$0.01 / Recovered Receipt" entries that still need AI details
+                const placeholderTargets = [
+                    ...state.activeExpenses.filter(e => e && e.title === 'Recovered Receipt' && Number(e.amount) <= 0.01).map(e => ({ entry: e, source: 'active' })),
+                    ...state.history.flatMap(arc => (arc.items || []).filter(e => e && e.title === 'Recovered Receipt' && Number(e.amount) <= 0.01).map(e => ({ entry: e, source: arc.id })))
+                ];
+
+                if (placeholderTargets.length > 0) {
+                    const runRescan = await showAppDialog({
+                        variant: 'info',
+                        icon: 'archive',
+                        title: `Auto-Fill ${placeholderTargets.length} Receipts?`,
+                        subtitle: 'Re-scan $0.01 placeholders',
+                        message: `Found ${placeholderTargets.length} recovered receipts still showing $0.01. Run AI auto-fill on them now? (Make sure you are on your live deployed site so /api/scan-receipt works.)`,
+                        confirmText: 'Auto-Fill All',
+                        cancelText: 'Cancel'
+                    });
+                    if (!runRescan) return;
+
+                    let filled = 0;
+                    let failed = 0;
+                    let firstError = '';
+
+                    for (let i = 0; i < placeholderTargets.length; i++) {
+                        const { entry } = placeholderTargets[i];
+                        if (btn) btn.innerText = `Scanning ${i + 1}/${placeholderTargets.length}...`;
+
+                        const rId = getReceiptStorageId(entry);
+                        const dataUrl = await fetchReceiptDataUrl(rId, entry.receipt);
+                        if (!dataUrl) {
+                            failed++;
+                            if (!firstError) firstError = 'Receipt image could not be loaded';
+                            continue;
+                        }
+
+                        try {
+                            const mimeMatch = dataUrl.match(/^data:([^;]+);base64,/);
+                            const detectedMime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+                            const cleanBase64 = dataUrl.replace(/^data:[^;]+;base64,/, '');
+
+                            const resp = await fetch('/api/scan-receipt', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ imageBase64: cleanBase64, mimeType: detectedMime })
+                            });
+                            const rawText = await resp.text();
+                            let res = {};
+                            try { res = JSON.parse(rawText); } catch {}
+
+                            if (!resp.ok) {
+                                failed++;
+                                if (!firstError) firstError = res.error || `HTTP ${resp.status}: ${rawText.slice(0, 80)}`;
+                                continue;
+                            }
+
+                            if (res.merchant) entry.title = String(res.merchant).trim();
+                            if (res.amount && Number(res.amount) > 0) entry.amount = Number(res.amount);
+                            if (res.category) {
+                                const matched = getAllCategories().find(c => c.id.toLowerCase() === String(res.category).trim().toLowerCase());
+                                entry.category = matched ? matched.id : 'Other';
+                            }
+                            if (res.date && /^\d{4}-\d{2}-\d{2}$/.test(res.date)) entry.date = res.date;
+                            if (res.payment) entry.payment = String(res.payment).trim();
+                            entry.note = res.note ? String(res.note).trim() : '';
+                            entry.updatedAt = Date.now();
+                            entry.synced = false;
+                            filled++;
+                        } catch (scanErr) {
+                            failed++;
+                            if (!firstError) firstError = scanErr?.message || 'Network error';
+                        }
+
+                        // Longer pause (1.5s) to avoid AI rate limits
+                        await new Promise(resolve => setTimeout(resolve, 1500));
+                    }
+
+                    // Re-bucket any scanned entries whose real date belongs in History (e.g. November)
+                    const toArchive = state.activeExpenses.filter(e =>
+                        e && state.activeCycleStart && e.date && e.date < state.activeCycleStart && e.title !== 'Recovered Receipt'
+                    );
+                    if (toArchive.length > 0) {
+                        const moveIds = new Set(toArchive.map(e => e.id));
+                        state.activeExpenses = state.activeExpenses.filter(e => !moveIds.has(e.id));
+                        toArchive.forEach(e => upsertExpenseIntoHistoryByReceiptDate(e, true));
+                    }
+
+                    renderDashboard();
+                    if (document.getElementById('view-history').classList.contains('active')) renderHistory();
+                    await syncStateToCloud();
+
+                    await showAppDialog({
+                        variant: failed > 0 && filled === 0 ? 'warn' : 'success',
+                        title: filled > 0 ? `Auto-Filled ${filled} Receipts` : 'Scan Did Not Succeed',
+                        subtitle: failed > 0 ? `${failed} failed` : 'Saved to device & Firebase',
+                        message: filled > 0
+                            ? `Updated ${filled} entries from your saved receipt photos.${failed > 0 ? ` (${failed} failed: ${firstError})` : ''}`
+                            : `All ${failed} scans failed. Error: ${firstError}`,
+                        confirmText: 'Done'
+                    });
+                    return;
+                }
+
+                // 2. Otherwise check for any remaining unlinked receipts in Firestore
+                const linkedIds = new Set([
+                    ...state.activeExpenses.map(e => getReceiptStorageId(e)),
+                    ...state.history.flatMap(arc => (arc.items || []).map(e => getReceiptStorageId(e)))
+                ].filter(Boolean));
+
+                const snap = await getDocs(collection(db, 'users', currentUser.uid, 'receipts'));
+                const orphans = [];
+                snap.forEach(d => {
+                    const data = d.data();
+                    if (!linkedIds.has(d.id) && data && data.dataUrl) {
+                        orphans.push({ id: d.id, dataUrl: data.dataUrl, updatedAt: Number(data.updatedAt || 0) });
+                    }
+                });
+
+                if (orphans.length === 0) {
+                    await showAppDialog({
+                        variant: 'info',
+                        title: 'No Orphaned Receipts',
+                        subtitle: 'Everything is already linked',
+                        message: 'Every receipt photo in your Firebase vault is already attached to an expense.',
+                        confirmText: 'OK'
+                    });
+                    return;
+                }
+
+                await showAppDialog({
+                    variant: 'info',
+                    title: `${orphans.length} Unlinked Receipts Found`,
+                    subtitle: 'Wait until $0.01 entries are finished',
+                    message: `Found ${orphans.length} unlinked receipt photos in Firestore.`,
+                    confirmText: 'OK'
+                });
+
+            } catch (err) {
+                console.error('Receipt recovery error:', err);
+                await showAppDialog({
+                    variant: 'danger',
+                    icon: 'warn',
+                    title: 'Recovery Failed',
+                    subtitle: 'Could not read receipts',
+                    message: err?.message || 'Check your connection and try again.',
+                    confirmText: 'OK'
+                });
+            } finally {
+                if (btn) { btn.disabled = false; btn.innerText = origLabel; }
+            }
         }
 
                 // Expose functions to global window for HTML inline handlers
@@ -9814,6 +10698,7 @@ a,
             handleAvatarUpload,
             manualArchiveCurrent,
             clearLocalPhotoCache,
+            recoverOrphanedCloudReceipts,
             clearAllData,
             openExpenseModal,
             applyQuickMerchant,
