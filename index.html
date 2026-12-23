@@ -4996,6 +4996,55 @@ a,
                 padding: 11px 16px;
             }
         }
+    
+        /* ==================== VERTICAL CATEGORY LIST (MATCHES TOP MERCHANTS) ==================== */
+        .insights-card .cat-strip {
+            display: flex;
+            flex-direction: column;
+            overflow-x: visible;
+            overflow-y: auto;
+            max-height: 264px;
+            gap: 6px;
+            padding: 2px 2px 2px 0;
+            scrollbar-width: thin;
+        }
+        .insights-card .cat-strip::-webkit-scrollbar {
+            width: 4px;
+            display: block;
+        }
+        .insights-card .cat-strip::-webkit-scrollbar-thumb {
+            background: var(--border-strong);
+            border-radius: 999px;
+        }
+        .insights-card .cat-chip {
+            width: 100%;
+            flex: 0 0 auto;
+            justify-content: space-between;
+            flex-wrap: nowrap;
+            padding: 10px 12px 13px;
+            border-radius: 12px;
+        }
+        .insights-card .cat-chip-left {
+            min-width: 0;
+            flex: 1;
+        }
+        .insights-card .cat-chip-name {
+            max-width: none;
+        }
+        .insights-card .cat-chip-right {
+            gap: 9px;
+        }
+        .insights-card .cat-chip-pct {
+            display: inline-block;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 11px;
+            color: var(--text-muted);
+        }
+        @media (min-width: 1080px) {
+            .insights-card .cat-strip {
+                max-height: 44vh;
+            }
+        }
     </style>
 </head>
 <body class="locked">
