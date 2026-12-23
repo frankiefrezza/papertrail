@@ -4822,6 +4822,180 @@ a,
                 padding: 2px 6px 16px;
             }
         }
+    
+        /* ==================== MOTION & SPRING PHYSICS LAYER ==================== */
+        :root {
+            --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+            --ease-snap: cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        /* Sliding Pill Track & Indicator */
+        .insights-tabs,
+        .feed-tabs {
+            position: relative;
+            isolation: isolate;
+        }
+        .sliding-pill-bg {
+            position: absolute;
+            top: 4px;
+            bottom: 4px;
+            left: 0;
+            border-radius: 9px;
+            z-index: 0;
+            pointer-events: none;
+            transition: transform 0.32s var(--ease-spring), width 0.32s var(--ease-spring), opacity 0.2s ease;
+            will-change: transform, width;
+        }
+        .insights-tabs .sliding-pill-bg {
+            background: var(--bg-card-hover);
+            border: 1px solid var(--accent-border);
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
+        }
+        :root[data-theme="light"] .insights-tabs .sliding-pill-bg {
+            background: #ffffff;
+            border-color: rgba(15, 23, 42, 0.10);
+            box-shadow: 0 1px 4px rgba(15, 23, 42, 0.09);
+        }
+        .feed-tabs .sliding-pill-bg {
+            background: var(--accent-soft);
+            border: 1px solid var(--accent-border);
+            border-radius: 10px;
+        }
+        .insights-tabs.has-slider .insights-tab-btn,
+        .feed-tabs.has-slider .feed-tab-btn {
+            position: relative;
+            z-index: 1;
+            background: transparent !important;
+            border-color: transparent !important;
+            box-shadow: none !important;
+        }
+
+        /* Staggered Day-Group & Entry Reveal */
+        @keyframes ptRiseIn {
+            from {
+                opacity: 0;
+                transform: translateY(10px) scale(0.992);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0) scale(1);
+            }
+        }
+        #activeExpenseList .day-group,
+        #activeExpenseList > .expense-item {
+            animation: ptRiseIn 0.34s var(--ease-spring) both;
+        }
+        #activeExpenseList .day-group:nth-child(2),
+        #activeExpenseList > .expense-item:nth-child(2) { animation-delay: 0.035s; }
+        #activeExpenseList .day-group:nth-child(3),
+        #activeExpenseList > .expense-item:nth-child(3) { animation-delay: 0.07s; }
+        #activeExpenseList .day-group:nth-child(4),
+        #activeExpenseList > .expense-item:nth-child(4) { animation-delay: 0.105s; }
+        #activeExpenseList .day-group:nth-child(5),
+        #activeExpenseList > .expense-item:nth-child(5) { animation-delay: 0.14s; }
+        #activeExpenseList .day-group:nth-child(n+6),
+        #activeExpenseList > .expense-item:nth-child(n+6) { animation-delay: 0.175s; }
+
+        /* Crisp Receipt AI Scan Laser Sweep */
+        @keyframes ptScanSweep {
+            0% { transform: translateY(-100%); opacity: 0; }
+            15% { opacity: 1; }
+            85% { opacity: 1; }
+            100% { transform: translateY(220%); opacity: 0; }
+        }
+        .receipt-preview-wrap {
+            overflow: hidden;
+        }
+        .receipt-zone:has(#scanStatusBanner.show:not(.success):not(.error)) .receipt-preview-wrap::after {
+            content: '';
+            position: absolute;
+            left: 0;
+            right: 0;
+            top: 0;
+            height: 44%;
+            background: linear-gradient(180deg, transparent 0%, rgba(83, 158, 136, 0.28) 50%, rgba(83, 158, 136, 0.65) 95%, transparent 100%);
+            pointer-events: none;
+            animation: ptScanSweep 1.35s var(--ease-snap) infinite;
+        }
+
+        /* Subtle Tactile Brand Mark Hover & Press */
+        .brand-mark {
+            transition: transform 0.28s var(--ease-spring);
+        }
+        .brand-lockup:hover .brand-mark {
+            transform: scale(1.06) rotate(-2deg);
+        }
+        .fab-add:active,
+        .sidebar-cta:active,
+        .btn-submit:active:not(:disabled),
+        .nav-tab:active {
+            transform: scale(0.955);
+        }
+        .view.active {
+            animation: ptRiseIn 0.28s var(--ease-spring) both;
+        }
+        .sheet {
+            animation: sheetUp 0.3s var(--ease-spring);
+        }
+        .confirm-dialog {
+            animation: confirmPop 0.28s var(--ease-spring);
+        }
+
+        /* Accessibility: Honor Reduced Motion */
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                animation-duration: 0.01ms !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: 0.01ms !important;
+            }
+        }
+    
+        /* ==================== MOBILE TOP/BOTTOM PADDING & LOGO SCALE FIX ==================== */
+        @media (max-width: 819px) {
+            /* Fix double safe-area-inset-top: let .topbar own the single top safe-area inset */
+            body {
+                padding-top: 0;
+                padding-bottom: calc(74px + var(--safe-bottom));
+            }
+            .app-shell {
+                padding: 0 14px 16px;
+            }
+            .topbar {
+                margin: 0 -14px 12px;
+                padding: calc(var(--safe-top) + 4px) 14px 9px;
+            }
+            /* Bigger, bolder P logo mark on mobile */
+            .brand-lockup {
+                gap: 9px;
+            }
+            .brand-mark {
+                width: 44px;
+                height: 44px;
+                overflow: visible;
+            }
+            :root[data-theme="light"] .brand-mark img {
+                transform: scale(1.26);
+                transform-origin: center;
+            }
+            .brand-name {
+                font-size: 22px;
+            }
+            .brand-sub {
+                font-size: 9.5px;
+                margin-top: 2px;
+            }
+            /* Tighter bottom nav dock padding */
+            .bottom-nav {
+                padding: 6px 10px max(8px, calc(var(--safe-bottom) - 10px));
+            }
+            .nav-tab {
+                padding: 4px 6px;
+                gap: 3px;
+            }
+            .fab-add {
+                padding: 11px 16px;
+            }
+        }
     </style>
 </head>
 <body class="locked">
@@ -8314,7 +8488,7 @@ return bucket;
             const elapsedDays = Math.min(totalDaysInCycle, Math.max(1, rawElapsed));
             const dailyAvg = total / elapsedDays;
 
-            document.getElementById('heroTotal').innerText = formatMoney(total);
+            if (typeof window.animateHeroTotal === 'function') { window.animateHeroTotal(total, formatMoney); } else { document.getElementById('heroTotal').innerText = formatMoney(total); }
             document.getElementById('statCount').innerText = expenses.length;
             document.getElementById('statAvg').innerText = formatMoney(dailyAvg);
             document.getElementById('statReceipts').innerText = receiptCount;
@@ -12224,6 +12398,61 @@ return String(str ?? '')
     </script>
 
     <script>
+        // Sliding pill physics helper
+        function positionSlidingPill(container) {
+            if (!container) return;
+            const activeBtn = container.querySelector('.active');
+            let bg = container.querySelector('.sliding-pill-bg');
+            if (!activeBtn) return;
+            if (!bg) {
+                bg = document.createElement('span');
+                bg.className = 'sliding-pill-bg';
+                bg.setAttribute('aria-hidden', 'true');
+                container.prepend(bg);
+                container.classList.add('has-slider');
+            }
+            const x = activeBtn.offsetLeft;
+            const w = activeBtn.offsetWidth;
+            if (w > 0) {
+                bg.style.width = `${w}px`;
+                bg.style.transform = `translate3d(${x}px, 0, 0)`;
+                bg.style.opacity = '1';
+            }
+        }
+
+        // Smooth rolling hero total counter
+        let lastHeroAmount = null;
+        let heroAnimFrame = null;
+        window.animateHeroTotal = function(targetVal, formatter) {
+            const el = document.getElementById('heroTotal');
+            if (!el) return;
+            const target = Number(targetVal) || 0;
+            const prefersReduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            if (prefersReduced || lastHeroAmount === target) {
+                lastHeroAmount = target;
+                el.innerText = formatter(target);
+                return;
+            }
+            const start = lastHeroAmount === null ? 0 : lastHeroAmount;
+            lastHeroAmount = target;
+            if (heroAnimFrame) cancelAnimationFrame(heroAnimFrame);
+            const duration = 460;
+            const startTime = performance.now();
+            const step = (now) => {
+                const t = Math.min(1, (now - startTime) / duration);
+                const eased = 1 - Math.pow(1 - t, 3);
+                const current = start + (target - start) * eased;
+                el.innerText = formatter(current);
+                if (t < 1) {
+                    heroAnimFrame = requestAnimationFrame(step);
+                } else {
+                    el.innerText = formatter(target);
+                    heroAnimFrame = null;
+                }
+            };
+            heroAnimFrame = requestAnimationFrame(step);
+        };
+
         // Pure UI layout tab switchers (zero impact on state/sync)
         window.setInsightTab = function(tab) {
             const card = document.getElementById('insightsCard');
@@ -12234,6 +12463,7 @@ return String(str ?? '')
                 btn.classList.toggle('active', active);
                 btn.setAttribute('aria-selected', active ? 'true' : 'false');
             });
+            positionSlidingPill(card.querySelector('.insights-tabs'));
         };
         window.setFeedTab = function(tab) {
             const col = document.getElementById('dashboardFeedCol');
@@ -12244,7 +12474,15 @@ return String(str ?? '')
                 btn.classList.toggle('active', active);
                 btn.setAttribute('aria-selected', active ? 'true' : 'false');
             });
+            positionSlidingPill(col.querySelector('.feed-tabs'));
         };
+        // Initialize sliders cleanly on load & resize
+        const initSliders = () => {
+            positionSlidingPill(document.querySelector('.insights-tabs'));
+            positionSlidingPill(document.querySelector('.feed-tabs'));
+        };
+        window.addEventListener('resize', initSliders);
+        requestAnimationFrame(() => requestAnimationFrame(initSliders));
         // Keep the Recurring Subs tab pill synced whenever subsSummaryPill updates
         (function() {
             const syncSubsPill = () => {
