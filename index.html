@@ -6162,6 +6162,7 @@ a,
             persistentMultipleTabManager,
             doc,
             getDoc,
+            getDocFromServer,
             setDoc,
             deleteDoc,
             onSnapshot,
@@ -7078,12 +7079,19 @@ state.movedItems[id] = { target: String(target), at: Date.now() };
                 let syncInFlight = false;
                 let syncDirty = false;
                 let syncRetryTimer = null;
+                let initialSyncFallbackTimer = null;
+                let serverFetchInFlight = false;
+
+        function setSyncMeta(message) {
+            const metaEl = document.getElementById('settingsSyncMeta');
+            if (metaEl && message) metaEl.innerText = message;
+        }
 
         function scheduleSyncRetry(delayMs = 15000) {
             if (syncRetryTimer) return;
             syncRetryTimer = setTimeout(() => {
                 syncRetryTimer = null;
-                if (currentUser && navigator.onLine && hasUnsyncedLocalEntries()) {
+                if (currentUser && navigator.onLine && (!hasInitialCloudSync || hasUnsyncedLocalEntries())) {
                     triggerBackgroundSync();
                 }
             }, delayMs);
@@ -7100,15 +7108,17 @@ state.movedItems[id] = { target: String(target), at: Date.now() };
             if (!currentUser) return;
             if (!navigator.onLine) {
                 setSyncIndicator('offline');
+                setSyncMeta('Offline — changes saved locally on this device');
+                return;
+            }
+            if (!hasInitialCloudSync) {
+                setSyncIndicator('syncing');
+                fetchInitialCloudStateFromServer(currentUser.uid, { manual: false });
                 return;
             }
             if (hasUnsyncedStateEntries()) {
                 setSyncIndicator('syncing');
-                if (hasInitialCloudSync) {
-                    syncStateToCloud({ silent: true });
-                } else {
-                    scheduleSyncRetry(8000);
-                }
+                syncStateToCloud({ silent: true });
             }
             if (pendingReceiptIds.size > 0) {
                 flushPendingReceiptUploads();
@@ -7129,7 +7139,7 @@ state.movedItems[id] = { target: String(target), at: Date.now() };
         });
         // Periodic safety-net retry for flaky/low-signal recovery where 'online' never fires
         setInterval(() => {
-            if (currentUser && navigator.onLine && !document.hidden && hasUnsyncedLocalEntries()) {
+            if (currentUser && navigator.onLine && !document.hidden && (!hasInitialCloudSync || hasUnsyncedLocalEntries())) {
                 triggerBackgroundSync();
             }
         }, 20000);
@@ -7760,21 +7770,13 @@ saveLocalDeviceCache();
             }
         }
 
-                function startRealtimeCloudSync(uid) {
-            lastConfirmedCloudState.active.clear();
-            lastConfirmedCloudState.history.clear();
-            lastConfirmedCloudState.historyMeta.clear();
-            lastConfirmedCloudState.loaded = false;
-
-            const stateDocRef = doc(db, 'users', uid, 'meta', 'state');
-            unsubscribeState = onSnapshot(stateDocRef, (snapshot) => {
-                // Ignore local echoes and stale IndexedDB cache snapshots
-                if (snapshot.metadata.hasPendingWrites || snapshot.metadata.fromCache) {
-                    return;
-                }
-
+        function applyCloudStateSnapshot(snapshot) {
                 if (!snapshot.exists()) {
                     hasInitialCloudSync = true;
+                    if (initialSyncFallbackTimer) {
+                        clearTimeout(initialSyncFallbackTimer);
+                        initialSyncFallbackTimer = null;
+                    }
                     checkAndRolloverCycle(false);
                     syncStateToCloud();
                     return;
@@ -7967,6 +7969,10 @@ updatedAt: Math.max(Number(state.updatedAt || 0), Number(cloudData.updatedAt || 
 
 const wasFirstCloudLoad = !hasInitialCloudSync;
 hasInitialCloudSync = true;
+if (initialSyncFallbackTimer) {
+    clearTimeout(initialSyncFallbackTimer);
+    initialSyncFallbackTimer = null;
+}
 
 if (state.settings.theme) {
 applyTheme(state.settings.theme);
@@ -7984,8 +7990,6 @@ if (migrated) syncStateToCloud();
 }).catch(() => {});
 }
 
-
-
                 const rolled = checkAndRolloverCycle(false);
                 saveLocalDeviceCache();
                 renderDashboard();
@@ -7994,18 +7998,121 @@ if (migrated) syncStateToCloud();
                 if (document.getElementById('view-profile').classList.contains('active')) renderProfile();
 
                 if (rolled || rescuedLocalItems || hasUnsyncedStateEntries()) {
-                    syncStateToCloud();
+                    syncStateToCloud({ silent: true });
                 } else {
                     setSyncIndicator('synced');
+                    setSyncMeta(`Last synced at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
+                }
+        }
+
+        async function fetchInitialCloudStateFromServer(uid, options = {}) {
+            const { manual = false } = options;
+            if (!uid || serverFetchInFlight) return false;
+            if (!navigator.onLine) {
+                setSyncIndicator('offline');
+                setSyncMeta('Offline — changes saved locally on this device');
+                return false;
+            }
+            serverFetchInFlight = true;
+            try {
+                const stateDocRef = doc(db, 'users', uid, 'meta', 'state');
+                const serverSnap = await Promise.race([
+                    getDocFromServer(stateDocRef),
+                    new Promise((_, reject) =>
+                        setTimeout(() => reject(Object.assign(new Error('Server check timed out'), { code: 'sync-timeout' })), 12000)
+                    )
+                ]);
+                if (!currentUser || currentUser.uid !== uid) return false;
+                applyCloudStateSnapshot(serverSnap);
+                return true;
+            } catch (err) {
+                console.error('Server cloud state fetch error:', err);
+                setSyncIndicator('offline');
+                const reason = err?.code || err?.message || 'unknown error';
+                setSyncMeta(
+                    err?.code === 'sync-timeout'
+                        ? 'Waiting for signal — retrying automatically'
+                        : `Sync paused (${reason}) — retrying automatically`
+                );
+                scheduleSyncRetry(15000);
+                if (manual && err?.code !== 'sync-timeout') {
+                    await showAppDialog({
+                        variant: 'danger',
+                        icon: 'warn',
+                        title: 'Could Not Reach Cloud Vault',
+                        subtitle: 'Your local data is safe',
+                        message: `Firebase did not return your saved vault (${reason}). Keep this device online and tap Sync Now again.`,
+                        confirmText: 'OK'
+                    });
+                }
+                return false;
+            } finally {
+                serverFetchInFlight = false;
+            }
+        }
+
+        function startRealtimeCloudSync(uid) {
+            lastConfirmedCloudState.active.clear();
+            lastConfirmedCloudState.history.clear();
+            lastConfirmedCloudState.historyMeta.clear();
+            lastConfirmedCloudState.loaded = false;
+            if (initialSyncFallbackTimer) {
+                clearTimeout(initialSyncFallbackTimer);
+                initialSyncFallbackTimer = null;
+            }
+
+            setSyncIndicator(navigator.onLine ? 'syncing' : 'offline');
+            setSyncMeta(navigator.onLine ? 'Connecting to Firebase vault...' : 'Offline — changes saved locally on this device');
+
+            const stateDocRef = doc(db, 'users', uid, 'meta', 'state');
+            unsubscribeState = onSnapshot(stateDocRef, (snapshot) => {
+                // Ignore local echoes and stale IndexedDB cache snapshots
+                if (snapshot.metadata.hasPendingWrites || snapshot.metadata.fromCache) {
+                    if (!hasInitialCloudSync && navigator.onLine && !initialSyncFallbackTimer) {
+                        initialSyncFallbackTimer = setTimeout(() => {
+                            initialSyncFallbackTimer = null;
+                            if (!hasInitialCloudSync && currentUser && currentUser.uid === uid && navigator.onLine) {
+                                fetchInitialCloudStateFromServer(uid, { manual: false });
+                            }
+                        }, 4000);
+                    }
+                    return;
+                }
+
+                try {
+                    applyCloudStateSnapshot(snapshot);
+                } catch (err) {
+                    console.error('Error applying cloud snapshot:', err);
+                    setSyncIndicator('offline');
+                    setSyncMeta(`Sync error (${err?.message || 'snapshot parse error'})`);
                 }
             }, (err) => {
                 console.error('Snapshot listener error:', err);
                 setSyncIndicator('offline');
+                setSyncMeta(`Sync paused (${err?.code || err?.message || 'connection error'}) — retrying automatically`);
+                scheduleSyncRetry(15000);
             });
+
+            // Safety net: if onSnapshot never delivers a server snapshot (e.g. stuck IndexedDB queue), fetch from server directly
+            if (navigator.onLine) {
+                initialSyncFallbackTimer = setTimeout(() => {
+                    initialSyncFallbackTimer = null;
+                    if (!hasInitialCloudSync && currentUser && currentUser.uid === uid && navigator.onLine) {
+                        fetchInitialCloudStateFromServer(uid, { manual: false });
+                    }
+                }, 4000);
+            }
         }
 
-                async function forceCloudSync() {
-            await syncStateToCloud();
+        async function forceCloudSync() {
+            if (!currentUser) return;
+            setSyncIndicator(navigator.onLine ? 'syncing' : 'offline');
+            setSyncMeta(navigator.onLine ? 'Syncing with Firebase...' : 'Offline — changes saved locally on this device');
+            if (!hasInitialCloudSync) {
+                const ok = await fetchInitialCloudStateFromServer(currentUser.uid, { manual: true });
+                if (!ok) return;
+            }
+            await syncStateToCloud({ silent: false });
             flushPendingReceiptUploads();
         }
 
