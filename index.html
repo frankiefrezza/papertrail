@@ -7072,22 +7072,67 @@ state.movedItems[id] = { target: String(target), at: Date.now() };
             }
         }
 
-        setSyncIndicator('synced');
+        setSyncIndicator(navigator.onLine ? 'syncing' : 'offline');
 
                 let pendingScanQueued = false;
+                let syncInFlight = false;
+                let syncDirty = false;
+                let syncRetryTimer = null;
+
+        function scheduleSyncRetry(delayMs = 15000) {
+            if (syncRetryTimer) return;
+            syncRetryTimer = setTimeout(() => {
+                syncRetryTimer = null;
+                if (currentUser && navigator.onLine && hasUnsyncedLocalEntries()) {
+                    triggerBackgroundSync();
+                }
+            }, delayMs);
+        }
+
+        function clearSyncRetry() {
+            if (syncRetryTimer) {
+                clearTimeout(syncRetryTimer);
+                syncRetryTimer = null;
+            }
+        }
+
+        function triggerBackgroundSync() {
+            if (!currentUser) return;
+            if (!navigator.onLine) {
+                setSyncIndicator('offline');
+                return;
+            }
+            if (hasUnsyncedStateEntries()) {
+                setSyncIndicator('syncing');
+                if (hasInitialCloudSync) {
+                    syncStateToCloud({ silent: true });
+                } else {
+                    scheduleSyncRetry(8000);
+                }
+            }
+            if (pendingReceiptIds.size > 0) {
+                flushPendingReceiptUploads();
+            }
+        }
 
                     window.addEventListener('online', () => {
             setSyncIndicator('syncing');
-            if (hasInitialCloudSync && hasUnsyncedStateEntries()) {
-                syncStateToCloud();
-            }
-            flushPendingReceiptUploads();
+            triggerBackgroundSync();
             if (pendingScanQueued && pendingReceiptDataUrl) {
                 pendingScanQueued = false;
                 scanReceiptWithAI(pendingReceiptDataUrl);
             }
         });
-        window.addEventListener('offline', () => setSyncIndicator('offline'));
+        window.addEventListener('offline', () => {
+            clearSyncRetry();
+            setSyncIndicator('offline');
+        });
+        // Periodic safety-net retry for flaky/low-signal recovery where 'online' never fires
+        setInterval(() => {
+            if (currentUser && navigator.onLine && !document.hidden && hasUnsyncedLocalEntries()) {
+                triggerBackgroundSync();
+            }
+        }, 20000);
 
         // ==================== SPLASH MORPH & FIREBASE AUTH FLOW ====================
         function morphSplashIntoLoginCard(animateMorph = true) {
@@ -7538,7 +7583,8 @@ return;
             updateStorageMeter();
         }
 
-                     async function syncStateToCloud() {
+                     async function syncStateToCloud(options = {}) {
+            const silent = Boolean(options && options.silent);
             if (!currentUser) return;
             state.updatedAt = Date.now();
 state.deletedIds = pruneDeletedIds(state.deletedIds);
@@ -7548,13 +7594,23 @@ saveLocalDeviceCache();
             // Never overwrite Firestore until the authoritative server snapshot has loaded
             if (!hasInitialCloudSync) {
                 setSyncIndicator(navigator.onLine ? 'syncing' : 'offline');
+                if (hasUnsyncedStateEntries()) scheduleSyncRetry(8000);
                 return;
             }
+
+            // Serialize overlapping writes so any edit made during a slow/low-signal save re-pushes automatically
+            if (syncInFlight) {
+                syncDirty = true;
+                return;
+            }
+            syncInFlight = true;
+            syncDirty = false;
+            clearSyncRetry();
 
             // Block any accidental drop of previously confirmed active or archived entries
             enforceNoSilentWipe();
 
-            setSyncIndicator('syncing');
+            setSyncIndicator(navigator.onLine ? 'syncing' : 'offline');
 
             const cleanActive = (state.activeExpenses || []).map(({ receipt, synced, ...rest }) => ({
                 ...rest,
@@ -7603,14 +7659,17 @@ saveLocalDeviceCache();
                 if (missingUnaccounted > 0) {
                     console.error('[PaperTrail Safety Stop] Aborted cloud write. Unaccounted missing items:', missingUnaccounted);
                     setSyncIndicator('offline');
-                    await showAppDialog({
-                        variant: 'danger',
-                        icon: 'warn',
-                        title: 'Sync Paused for Safety',
-                        subtitle: 'Prevented accidental overwrite',
-                        message: `PaperTrail blocked a cloud save because ${missingUnaccounted} previously saved ${missingUnaccounted === 1 ? 'entry was' : 'entries were'} missing without being deleted. Refresh the page to restore from your cloud vault.`,
-                        confirmText: 'Got It'
-                    });
+                    syncInFlight = false;
+                    if (!silent) {
+                        await showAppDialog({
+                            variant: 'danger',
+                            icon: 'warn',
+                            title: 'Sync Paused for Safety',
+                            subtitle: 'Prevented accidental overwrite',
+                            message: `PaperTrail blocked a cloud save because ${missingUnaccounted} previously saved ${missingUnaccounted === 1 ? 'entry was' : 'entries were'} missing without being deleted. Refresh the page to restore from your cloud vault.`,
+                            confirmText: 'Got It'
+                        });
+                    }
                     return;
                 }
             }
@@ -7631,7 +7690,10 @@ saveLocalDeviceCache();
             };
 
             try {
-                await setDoc(doc(db, 'users', currentUser.uid, 'meta', 'state'), cloudPayload);
+                await Promise.race([
+                    setDoc(doc(db, 'users', currentUser.uid, 'meta', 'state'), cloudPayload),
+                    new Promise((_, reject) => setTimeout(() => reject(Object.assign(new Error('Cloud sync timed out'), { code: 'sync-timeout' })), 15000))
+                ]);
                 snapshotConfirmedCloudItems(cleanActive, cleanHistory);
 
                 // Only flip entries that were actually included in this payload
@@ -7673,15 +7735,28 @@ saveLocalDeviceCache();
                 } catch (_) {}
                         } catch (err) {
                 console.error('Firestore state sync error:', err);
-                setSyncIndicator(navigator.onLine ? 'syncing' : 'offline');
-                await showAppDialog({
-                    variant: 'danger',
-                    icon: 'warn',
-                    title: 'Cloud Save Failed',
-                    subtitle: 'Kept locally on this device',
-                    message: `Your latest change could not be saved to Firebase (${err?.code || err?.message || 'unknown error'}). Keep this device online and tap Sync Now before switching devices.`,
-                    confirmText: 'OK'
-                });
+                setSyncIndicator('offline');
+                const metaEl = document.getElementById('settingsSyncMeta');
+                if (metaEl) metaEl.innerText = 'Waiting for signal — retrying automatically';
+                scheduleSyncRetry(15000);
+                if (!silent && err?.code !== 'sync-timeout') {
+                    await showAppDialog({
+                        variant: 'danger',
+                        icon: 'warn',
+                        title: 'Cloud Save Failed',
+                        subtitle: 'Kept locally on this device',
+                        message: `Your latest change could not be saved to Firebase (${err?.code || err?.message || 'unknown error'}). Keep this device online and tap Sync Now before switching devices.`,
+                        confirmText: 'OK'
+                    });
+                }
+            } finally {
+                syncInFlight = false;
+                if (syncDirty && navigator.onLine) {
+                    syncDirty = false;
+                    setTimeout(() => triggerBackgroundSync(), 150);
+                } else if (hasUnsyncedStateEntries() && navigator.onLine) {
+                    scheduleSyncRetry(15000);
+                }
             }
         }
 
@@ -9550,6 +9625,9 @@ document.addEventListener('visibilitychange', () => {
     }
   } else {
     isPickingReceipt = false;
+    if (currentUser) {
+      triggerBackgroundSync();
+    }
   }
 });
 
