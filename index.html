@@ -5045,6 +5045,155 @@ a,
                 max-height: 44vh;
             }
         }
+
+        /* ==================== ENHANCED INTERACTIVE MOTION SUITE ==================== */
+        @keyframes ptBarGrow {
+            from {
+                transform: scaleX(0);
+                opacity: 0.35;
+            }
+            to {
+                transform: scaleX(1);
+                opacity: 1;
+            }
+        }
+
+        @keyframes ptIconPop {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.16) rotate(-4deg); }
+            100% { transform: scale(1); }
+        }
+
+        @keyframes ptBackdropFade {
+            from { opacity: 0; }
+            to { opacity: 1; }
+        }
+
+        @keyframes ptHeroGlow {
+            0%, 100% { opacity: 0.55; transform: translateX(-8%); }
+            50% { opacity: 0.9; transform: translateX(8%); }
+        }
+
+        /* Hero card & KPI stat box tactile lift */
+        .hero-card {
+            transition: transform 0.28s var(--ease-spring), box-shadow 0.28s var(--ease-snap), border-color 0.25s ease;
+        }
+        .hero-card:hover {
+            transform: translateY(-2px);
+        }
+        .stat-box {
+            transition: transform 0.24s var(--ease-spring), border-color 0.22s ease, background-color 0.22s ease, box-shadow 0.24s var(--ease-snap);
+        }
+        .stat-box:hover {
+            transform: translateY(-2px);
+        }
+
+        /* Animated progress bars for Categories & Top Merchants */
+        .cat-chip-bar > span,
+        .merchant-row-bar > span {
+            transform-origin: left center;
+            animation: ptBarGrow 0.62s var(--ease-spring) both;
+        }
+        .insights-card .cat-chip:nth-child(2) .cat-chip-bar > span,
+        .merchant-row:nth-child(2) .merchant-row-bar > span { animation-delay: 0.05s; }
+        .insights-card .cat-chip:nth-child(3) .cat-chip-bar > span,
+        .merchant-row:nth-child(3) .merchant-row-bar > span { animation-delay: 0.1s; }
+        .insights-card .cat-chip:nth-child(4) .cat-chip-bar > span,
+        .merchant-row:nth-child(4) .merchant-row-bar > span { animation-delay: 0.15s; }
+        .insights-card .cat-chip:nth-child(5) .cat-chip-bar > span,
+        .merchant-row:nth-child(5) .merchant-row-bar > span { animation-delay: 0.2s; }
+        .insights-card .cat-chip:nth-child(n+6) .cat-chip-bar > span,
+        .merchant-row:nth-child(n+6) .merchant-row-bar > span { animation-delay: 0.24s; }
+
+        /* Staggered reveal for category chips, merchant rows & recurring subs */
+        .insights-card .cat-chip,
+        .merchant-row,
+        .sub-item {
+            animation: ptRiseIn 0.32s var(--ease-spring) both;
+            transition: transform 0.22s var(--ease-spring), border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.22s var(--ease-snap);
+        }
+        .insights-card .cat-chip:nth-child(2),
+        .merchant-row:nth-child(2),
+        .sub-item:nth-child(2) { animation-delay: 0.03s; }
+        .insights-card .cat-chip:nth-child(3),
+        .merchant-row:nth-child(3),
+        .sub-item:nth-child(3) { animation-delay: 0.06s; }
+        .insights-card .cat-chip:nth-child(4),
+        .merchant-row:nth-child(4),
+        .sub-item:nth-child(4) { animation-delay: 0.09s; }
+        .insights-card .cat-chip:nth-child(5),
+        .merchant-row:nth-child(5),
+        .sub-item:nth-child(5) { animation-delay: 0.12s; }
+        .insights-card .cat-chip:nth-child(n+6),
+        .merchant-row:nth-child(n+6),
+        .sub-item:nth-child(n+6) { animation-delay: 0.15s; }
+
+        .insights-card .cat-chip:hover,
+        .merchant-row:hover {
+            transform: translateX(3px);
+        }
+        .insights-card .cat-chip:active,
+        .merchant-row:active,
+        .sub-item:active {
+            transform: scale(0.982);
+        }
+        .cat-chip-icon {
+            transition: transform 0.25s var(--ease-spring), color 0.2s ease;
+        }
+        .cat-chip:hover .cat-chip-icon,
+        .cat-chip.active .cat-chip-icon {
+            transform: scale(1.1) rotate(-3deg);
+        }
+
+        /* Staggered card entrance inside active views (Settings / Profile / History) */
+        .view.active .settings-card {
+            animation: ptRiseIn 0.34s var(--ease-spring) both;
+        }
+        .view.active .settings-card:nth-of-type(2) { animation-delay: 0.05s; }
+        .view.active .settings-card:nth-of-type(3) { animation-delay: 0.1s; }
+        .view.active .settings-card:nth-of-type(4) { animation-delay: 0.15s; }
+
+        /* Smooth interactive press feedback on segmented tabs, pills & nav icons */
+        .seg-btn,
+        .pill-group button,
+        .btn-export {
+            transition: transform 0.2s var(--ease-spring), background-color 0.22s ease, color 0.2s ease, border-color 0.2s ease, box-shadow 0.22s var(--ease-snap);
+        }
+        .seg-btn:active,
+        .pill-group button:active,
+        .btn-export:active {
+            transform: scale(0.94);
+        }
+        .nav-tab svg {
+            transition: transform 0.26s var(--ease-spring);
+        }
+        .nav-tab.active svg {
+            animation: ptIconPop 0.36s var(--ease-spring);
+        }
+        .theme-btn svg,
+        #themeToggleBtn svg {
+            transition: transform 0.38s var(--ease-spring);
+        }
+        .theme-btn:hover svg,
+        #themeToggleBtn:hover svg {
+            transform: rotate(20deg) scale(1.08);
+        }
+
+        /* Smooth expense row feel */
+        .day-group-rows .expense-item {
+            transition: background-color 0.18s ease, transform 0.22s var(--ease-spring);
+        }
+        .day-group-rows .expense-item:hover {
+            transform: translateX(2px);
+        }
+        .day-group-rows .expense-item:active {
+            transform: scale(0.992);
+        }
+
+        /* Silky modal backdrop fade */
+        .modal-backdrop.open {
+            animation: ptBackdropFade 0.22s ease both;
+        }
     </style>
 </head>
 <body class="locked">
@@ -9716,34 +9865,88 @@ await syncStateToCloud();
         });
 
         let isPickingReceipt = false;
-window.setPickingReceipt = (val) => { isPickingReceipt = Boolean(val); };
+        let pickingReceiptAt = 0;
+        window.setPickingReceipt = (val) => {
+            isPickingReceipt = Boolean(val);
+            pickingReceiptAt = isPickingReceipt ? Date.now() : 0;
+        };
 
-// Locks immediately when switching apps and closes open dialogs so no data sits above the PIN overlay
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) {
-    if (!isPickingReceipt && currentUser && hasSecurityPin()) {
-      if (document.getElementById('appDialogModal')?.classList.contains('open')) {
-        resolveAppDialog(false);
-      }
-      ['receiptViewerModal', 'expenseDetailModal', 'subscriptionModal', 'expenseModal'].forEach(id => {
-        if (document.getElementById(id)?.classList.contains('open')) closeModal(id);
-      });
-      openPinLockScreen();
-    }
-  } else {
-    isPickingReceipt = false;
-    if (currentUser) {
-      triggerBackgroundSync();
-    }
-  }
-});
+        function isActivelyPickingReceipt() {
+            if (!isPickingReceipt) return false;
+            // Auto-expire after 30s so a cancelled/interrupted picker can never disable locking
+            if (Date.now() - pickingReceiptAt > 30000) {
+                isPickingReceipt = false;
+                pickingReceiptAt = 0;
+                return false;
+            }
+            return true;
+        }
 
-// Fallback reset if user cancels a file dialog on desktop without triggering visibilitychange
-window.addEventListener('focus', () => {
-  if (isPickingReceipt) {
-    setTimeout(() => { isPickingReceipt = false; }, 600);
-  }
-});
+        function isNativePickerFocused() {
+            const el = document.activeElement;
+            if (!el) return false;
+            const tag = el.tagName;
+            return tag === 'SELECT' || (tag === 'INPUT' && el.type === 'date');
+        }
+
+        function lockAppOnLeave(options = {}) {
+            const { allowNativePickerSkip = false } = options;
+            if (!currentUser || !hasSecurityPin()) return;
+            if (isActivelyPickingReceipt()) return;
+            if (allowNativePickerSkip && isNativePickerFocused()) return;
+            const pinOverlay = document.getElementById('pinLockOverlay');
+            if (pinOverlay && pinOverlay.classList.contains('open')) return;
+
+            if (document.getElementById('appDialogModal')?.classList.contains('open')) {
+                resolveAppDialog(false);
+            }
+            ['receiptViewerModal', 'expenseDetailModal', 'subscriptionModal', 'expenseModal'].forEach(id => {
+                if (document.getElementById(id)?.classList.contains('open')) closeModal(id);
+            });
+            openPinLockScreen();
+        }
+
+        // Locks immediately when switching apps, hiding the tab, moving off screen, or closing
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) {
+                lockAppOnLeave();
+            } else {
+                window.setPickingReceipt(false);
+                if (currentUser) {
+                    triggerBackgroundSync();
+                }
+            }
+        });
+
+        // Covers iOS Safari / Home Screen PWA close, freeze, and app switching
+        window.addEventListener('pagehide', () => {
+            lockAppOnLeave();
+        });
+
+        // Ensures lock screen is enforced immediately if restored from bfcache
+        window.addEventListener('pageshow', (e) => {
+            if (e.persisted) {
+                lockAppOnLeave();
+            }
+        });
+
+        // Covers desktop window switching / moving off screen where document.hidden stays false
+        window.addEventListener('blur', () => {
+            lockAppOnLeave({ allowNativePickerSkip: true });
+        });
+
+        // Reset picker guard when returning to the app or cancelling a file dialog
+        window.addEventListener('focus', () => {
+            if (isPickingReceipt) {
+                setTimeout(() => { window.setPickingReceipt(false); }, 600);
+            }
+        });
+        ['cameraInput', 'galleryInput', 'avatarFileInput'].forEach(id => {
+            const input = document.getElementById(id);
+            if (!input) return;
+            input.addEventListener('change', () => window.setPickingReceipt(false));
+            input.addEventListener('cancel', () => window.setPickingReceipt(false));
+        });
 
 
         // ==================== SETTINGS RENDERING & ACTIONS ====================
@@ -10207,7 +10410,7 @@ renderProfile();
 
                 async function triggerCameraScan() {
             if (isMobileOrTouchDevice()) {
-                isPickingReceipt = true;
+                window.setPickingReceipt(true);
                 document.getElementById('cameraInput').click();
                 return;
             }
@@ -10229,13 +10432,13 @@ renderProfile();
                 }
             }
 
-            isPickingReceipt = true;
+            window.setPickingReceipt(true);
             document.getElementById('cameraInput').click();
         }
 
         function triggerGalleryUpload() {
             stopCameraStream();
-            isPickingReceipt = true;
+            window.setPickingReceipt(true);
             document.getElementById('galleryInput').click();
         }
 
