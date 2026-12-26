@@ -7368,7 +7368,10 @@ state.movedItems[id] = { target: String(target), at: Date.now() };
             }
 
             overlay.classList.add('hidden');
-            document.body.classList.remove('locked');
+            const pinOverlay = document.getElementById('pinLockOverlay');
+            if (!pinOverlay || !pinOverlay.classList.contains('open')) {
+                document.body.classList.remove('locked');
+            }
 
             if (!animate) {
                 requestAnimationFrame(() => { overlay.style.transition = ''; });
@@ -7635,10 +7638,10 @@ return;
 
               pinUnlockedThisSession = false;
   hasShownInitialPinLock = false;
+  unlockAppUI(true);
   if (hasSecurityPin()) {
     openPinLockScreen();
   }
-  unlockAppUI(true);
   startRealtimeCloudSync(user.uid);
 
             flushPendingReceiptUploads();
@@ -9911,7 +9914,11 @@ await syncStateToCloud();
             if (document.hidden) {
                 lockAppOnLeave();
             } else {
+                const pickerExpired = isPickingReceipt && (Date.now() - pickingReceiptAt > 30000);
                 window.setPickingReceipt(false);
+                if (pickerExpired) {
+                    lockAppOnLeave();
+                }
                 if (currentUser) {
                     triggerBackgroundSync();
                 }
@@ -9920,6 +9927,14 @@ await syncStateToCloud();
 
         // Covers iOS Safari / Home Screen PWA close, freeze, and app switching
         window.addEventListener('pagehide', () => {
+            lockAppOnLeave();
+        });
+
+        window.addEventListener('beforeunload', () => {
+            lockAppOnLeave();
+        });
+
+        document.addEventListener('freeze', () => {
             lockAppOnLeave();
         });
 
